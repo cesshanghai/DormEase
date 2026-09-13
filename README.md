@@ -37,13 +37,13 @@ Fill this table in once your group finalizes the stack — see `docs/ROADMAP.md`
 
 | Name | Role | Module(s) owned |
 |---|---|---|
-| | Project Leader | |
-| | Lead Programmer | |
-| | Programmer (Back-End) | |
-| | Programmer (Front-End) | |
-| | UI/UX Designer | |
-| | System Analyst / Documentation Head | |
-| | Quality Assurance / Tester | |
+|Dominguez  | Project Leader | |
+|Eugenio | Lead Programmer | |
+|Peralta | Programmer (Back-End) | |
+|Eugenio | Programmer (Front-End) | |
+|Dominguez | UI/UX Designer | |
+|Bulwag | System Analyst / Documentation Head | |
+|Alaba | Quality Assurance / Tester | |
 
 ---
 
