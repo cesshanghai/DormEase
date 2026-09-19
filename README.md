@@ -24,9 +24,9 @@ New to this repo, or coming back after a break? Read in this order:
 
 | Layer | Choice | Notes |
 |---|---|---|
-| Frontend | *(fill in once decided)* | e.g. Bootstrap/Tailwind + vanilla JS, or React |
-| Backend | *(fill in once decided)* | e.g. Node.js + Express, or PHP |
-| Database | *(fill in once decided)* | e.g. MySQL, or Firebase Firestore |
+| Frontend | React | e.g. Bootstrap/Tailwind + vanilla JS, or React |
+| Backend | PHP | e.g. Node.js + Express, or PHP |
+| Database | MySQL | e.g. MySQL, or Firebase Firestore |
 | Hosting | *(fill in once decided)* | e.g. Render, Railway, Firebase Hosting |
 
 Fill this table in once your group finalizes the stack — see `docs/ROADMAP.md` for guidance on picking.
