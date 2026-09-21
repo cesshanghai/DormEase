@@ -10,7 +10,7 @@
 | Wireframes + ERD | ✅ Done | See `database/schema.sql` |
 | Hi-fi UI design (all screens) | ✅ Done | ~35 screens across Admin + Resident sides |
 | Tech stack decided | ✅ Done | Laravel + Inertia.js + React + MySQL |
-| **Convert schema.sql into Laravel migrations** | ⬜ **Next** | See step-by-step below — do NOT run schema.sql directly |
+| **Convert schema.sql into Laravel migrations** | ✅ **Next** | See step-by-step below — do NOT run schema.sql directly |
 | Sprint 1: Auth & Accounts | ⬜ Upcoming | Login, roles, First-Login flow, password reset |
 | Sprint 2: Rooms & Residents | ⬜ Upcoming | CRUD for both, bed-space tracking |
 | Sprint 3: Payments | ⬜ Upcoming | GCash + Cash flows, verify/reject |
