@@ -6,26 +6,34 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
-       Schema::create('staff_profiles', function (Blueprint $table) {
-    $table->id('staff_id');
-    $table->foreignId('user_id')->unique()->constrained('users', 'user_id')->cascadeOnDelete();
-    $table->string('position', 50);
-    $table->enum('status', ['active', 'inactive'])->default('active');
-    $table->date('hired_date')->nullable();
-    $table->timestamps();
-});
+        if (! Schema::hasColumn('maintenance_requests', 'priority')) {
+            Schema::table('maintenance_requests', function (Blueprint $table) {
+                $table->enum('priority', ['urgent', 'routine'])->default('routine')->after('category');
+            });
+        }
+
+        if (! Schema::hasColumn('maintenance_requests', 'reported_by')) {
+            Schema::table('maintenance_requests', function (Blueprint $table) {
+                $table->string('reported_by', 100)->nullable()->after('room_id');
+            });
+        }
+
+        Schema::table('maintenance_requests', function (Blueprint $table) {
+            $table->unsignedInteger('tenant_id')->nullable()->change();
+        });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
-        Schema::dropIfExists('staff_profiles');
+        Schema::table('maintenance_requests', function (Blueprint $table) {
+            if (Schema::hasColumn('maintenance_requests', 'priority')) {
+                $table->dropColumn('priority');
+            }
+            if (Schema::hasColumn('maintenance_requests', 'reported_by')) {
+                $table->dropColumn('reported_by');
+            }
+        });
     }
 };

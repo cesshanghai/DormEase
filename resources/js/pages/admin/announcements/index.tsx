@@ -1,0 +1,213 @@
+import AdminLayout from '@/layouts/admin-layout';
+import { Head, router, useForm } from '@inertiajs/react';
+import { Building2, Clock, Megaphone, Pencil, Plus, Send, Trash2, Users, X } from 'lucide-react';
+import { FormEventHandler, ReactNode, useState } from 'react';
+
+interface AnnouncementItem {
+    announcement_id: number;
+    title: string;
+    message: string;
+    posted_at: string;
+    poster: { user_id: number; full_name: string } | null;
+}
+
+interface Props {
+    announcements?: AnnouncementItem[];
+    residentCount?: number;
+    postedToday?: number;
+    status?: string | null;
+}
+
+const formatDate = (date: string) => {
+    const d = new Date(date);
+    return `${d.toLocaleDateString([], { month: 'long', day: 'numeric', year: 'numeric' })} · ${d.toLocaleTimeString([], {
+        hour: 'numeric',
+        minute: '2-digit',
+    })}`;
+};
+
+export default function AnnouncementsIndex({ announcements = [], residentCount = 0, postedToday = 0, status }: Props) {
+    const [editing, setEditing] = useState<AnnouncementItem | null>(null);
+    const [creating, setCreating] = useState(false);
+
+    const remove = (a: AnnouncementItem) => {
+        if (confirm(`Delete "${a.title}"? This cannot be undone.`)) {
+            router.delete(`/admin/announcements/${a.announcement_id}`, { preserveScroll: true });
+        }
+    };
+
+    const statCard = (label: string, value: string, sub: string, icon: ReactNode) => (
+        <div className="flex items-center justify-between bg-white border border-neutral-200 rounded-xl p-4">
+            <div>
+                <p className="text-[10px] text-neutral-400 uppercase tracking-wide mb-1">{label}</p>
+                <p className="text-2xl font-semibold text-[#862846] leading-none">{value}</p>
+                <p className="text-[11px] text-neutral-400 mt-1.5">{sub}</p>
+            </div>
+            <div className="w-9 h-9 rounded-lg bg-neutral-100 text-neutral-500 flex items-center justify-center">{icon}</div>
+        </div>
+    );
+
+    return (
+        <AdminLayout breadcrumb="Announcements">
+            <Head title="Announcements" />
+
+            <div
+                className="rounded-2xl p-8 text-white mb-6 flex items-center justify-between"
+                style={{ background: 'linear-gradient(120deg, #4a1226 0%, #862846 100%)' }}
+            >
+                <div>
+                    <p className="flex items-center gap-1.5 text-[10px] text-white/70 uppercase tracking-wider mb-2">
+                        <Building2 className="w-3.5 h-3.5" /> Residential Inventory
+                    </p>
+                    <h1 className="text-2xl font-semibold mb-1">Announcements &amp; Bulletins</h1>
+                    <p className="text-white/70 text-sm max-w-md">
+                        Broadcast notices, curfew reminders, and maintenance schedules to all boarders across the dormitory.
+                    </p>
+                </div>
+                <button
+                    onClick={() => setCreating(true)}
+                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg text-white text-sm font-medium shrink-0"
+                    style={{ background: 'linear-gradient(90deg, #e8557a 0%, #c23a5f 100%)' }}
+                >
+                    <Plus className="w-4 h-4" /> New Announcement
+                </button>
+            </div>
+
+            {status && <div className="mb-4 rounded-lg bg-emerald-50 text-emerald-700 text-sm px-4 py-2.5">{status}</div>}
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
+                {statCard('Active Bulletins', String(announcements.length), 'Across all rooms', <Megaphone className="w-4 h-4" />)}
+                {statCard('Posted Today', String(postedToday), 'Since midnight', <Clock className="w-4 h-4" />)}
+                {statCard('Boarders Registered', String(residentCount), 'Broadcast scope', <Users className="w-4 h-4" />)}
+            </div>
+
+            <div className="bg-white border border-neutral-200 rounded-2xl divide-y divide-neutral-100">
+                {announcements.map((a) => (
+                    <div key={a.announcement_id} className="flex gap-4 p-5">
+                        <div className="w-10 h-10 rounded-lg bg-rose-50 text-[#862846] border border-rose-200 flex items-center justify-center shrink-0">
+                            <Megaphone className="w-4 h-4" />
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                            <div className="flex items-start justify-between gap-3">
+                                <div className="min-w-0">
+                                    <h3 className="text-base font-semibold text-neutral-900">{a.title}</h3>
+                                    <p className="flex items-center gap-1.5 text-[11px] text-neutral-400 mt-0.5">
+                                        <Clock className="w-3 h-3" /> {formatDate(a.posted_at)}
+                                        {a.poster && <span> · Posted by {a.poster.full_name}</span>}
+                                    </p>
+                                </div>
+                                <div className="flex items-center gap-2 shrink-0">
+                                    <button onClick={() => setEditing(a)} className="text-neutral-400 hover:text-[#862846]" title="Edit">
+                                        <Pencil className="w-4 h-4" />
+                                    </button>
+                                    <button onClick={() => remove(a)} className="text-rose-400 hover:text-rose-600" title="Delete">
+                                        <Trash2 className="w-4 h-4" />
+                                    </button>
+                                </div>
+                            </div>
+
+                            <p className="text-sm text-neutral-600 mt-2 whitespace-pre-line">{a.message}</p>
+
+                            <p className="flex items-center gap-1 mt-3 text-[11px] text-neutral-400">
+                                <Users className="w-3 h-3" /> Audience: All Residents
+                            </p>
+                        </div>
+                    </div>
+                ))}
+                {announcements.length === 0 && <p className="text-center text-sm text-neutral-400 py-12">No announcements yet.</p>}
+            </div>
+
+            {(creating || editing) && (
+                <AnnouncementModal
+                    announcement={editing}
+                    onClose={() => {
+                        setCreating(false);
+                        setEditing(null);
+                    }}
+                />
+            )}
+        </AdminLayout>
+    );
+}
+
+function AnnouncementModal({ announcement, onClose }: { announcement: AnnouncementItem | null; onClose: () => void }) {
+    const isEdit = announcement !== null;
+
+    const { data, setData, post, put, processing, errors } = useForm({
+        title: announcement?.title ?? '',
+        message: announcement?.message ?? '',
+    });
+
+    const submit: FormEventHandler = (e) => {
+        e.preventDefault();
+        const options = { preserveScroll: true, onSuccess: () => onClose() };
+        if (isEdit) {
+            put(`/admin/announcements/${announcement.announcement_id}`, options);
+        } else {
+            post('/admin/announcements', options);
+        }
+    };
+
+    const input = 'w-full px-3 py-2.5 rounded-lg bg-neutral-100 border border-transparent text-sm focus:outline-none focus:ring-2 focus:ring-[#862846] focus:bg-white';
+    const label = 'block text-sm font-medium text-neutral-800 mb-1.5';
+    const err = (msg?: string) => msg && <p className="text-rose-500 text-xs mt-1">{msg}</p>;
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="relative bg-white rounded-2xl w-full max-w-lg p-6 max-h-[92vh] overflow-y-auto">
+                <button onClick={onClose} className="absolute top-5 right-5 text-neutral-400 hover:text-neutral-600">
+                    <X className="w-4 h-4" />
+                </button>
+
+                <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-rose-100 text-rose-600 font-semibold uppercase tracking-wide mb-3">
+                    <Megaphone className="w-3 h-3" /> Community Notice
+                </span>
+                <h2 className="text-xl font-semibold text-neutral-900">{isEdit ? 'Edit Announcement' : 'Create New Announcement'}</h2>
+                <p className="text-xs text-neutral-500 mt-1 mb-5">
+                    Publish an update or advisory to the resident mobile portal and guest feed.
+                </p>
+
+                <form onSubmit={submit} className="space-y-4">
+                    <div>
+                        <label className={label}>Announcement Title *</label>
+                        <input
+                            value={data.title}
+                            onChange={(e) => setData('title', e.target.value)}
+                            placeholder="e.g., Scheduled Generator Testing & Elevator Maintenance"
+                            className={input}
+                        />
+                        {err(errors.title)}
+                    </div>
+
+                    <div>
+                        <label className={label}>Message Body *</label>
+                        <textarea
+                            value={data.message}
+                            onChange={(e) => setData('message', e.target.value)}
+                            rows={5}
+                            placeholder="Provide clear details including dates, affected rooms or floors, and emergency instructions for boarders..."
+                            className={input}
+                        />
+                        {err(errors.message)}
+                    </div>
+
+                    <div className="flex items-center justify-end gap-2 pt-1">
+                        <button type="button" onClick={onClose} className="py-2.5 px-4 text-sm text-neutral-600">
+                            Cancel
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="flex items-center gap-1.5 py-2.5 px-5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
+                            style={{ background: 'linear-gradient(90deg, #e8557a 0%, #c23a5f 100%)' }}
+                        >
+                            <Send className="w-3.5 h-3.5" />
+                            {processing ? 'Saving...' : isEdit ? 'Save Changes' : 'Post Announcement'}
+                        </button>
+                    </div>
+                </form>
+            </div>
+        </div>
+    );
+}

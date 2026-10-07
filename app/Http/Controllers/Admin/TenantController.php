@@ -99,6 +99,9 @@ class TenantController extends Controller
                 'contact_number' => $data['contact_number'],
             ]);
 
+            // New tenants must set their own password on first login
+            $user->forceFill(['must_change_password' => true])->save();
+
             TenantProfile::create([
                 'user_id' => $user->user_id,
                 'room_id' => $data['room_id'],
@@ -174,7 +177,11 @@ class TenantController extends Controller
     {
         $tempPassword = Str::password(10, symbols: false);
 
-        $tenant->user->update(['password_hash' => $tempPassword]);
+        // The tenant must choose a new password again after a reset
+        $tenant->user->forceFill([
+            'password_hash' => $tempPassword,
+            'must_change_password' => true,
+        ])->save();
 
         return back()
             ->with('status', 'Password reset.')

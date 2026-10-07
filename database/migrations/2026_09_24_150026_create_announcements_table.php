@@ -9,14 +9,14 @@ return new class extends Migration
     public function up(): void
     {
         Schema::create('announcements', function (Blueprint $table) {
-    $table->increments('announcement_id');
-    $table->string('title', 255);
-    $table->text('message');
-    $table->unsignedInteger('posted_by');
-    $table->dateTime('posted_at')->useCurrent();
+            $table->increments('announcement_id');
+            $table->string('title', 255);
+            $table->text('message');
+            $table->unsignedInteger('posted_by');
+            $table->dateTime('posted_at')->useCurrent();
 
-    $table->foreign('posted_by')->references('user_id')->on('users')->cascadeOnDelete();
-});
+            $table->foreign('posted_by')->references('user_id')->on('users')->cascadeOnDelete();
+        });
     }
 
     public function down(): void
