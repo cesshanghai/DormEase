@@ -16,10 +16,11 @@ import {
     ShieldAlert,
     Smartphone,
     Trash2,
+    Upload,
     X,
     XCircle,
 } from 'lucide-react';
-import { FormEventHandler, useEffect, useState } from 'react';
+import { FormEventHandler, ReactNode, useEffect, useState } from 'react';
 
 interface TenantOption {
     tenant_id: number;
@@ -61,6 +62,7 @@ interface Props {
         pending_count: number;
         overdue_amount: number;
         overdue_count: number;
+        paid_late_count?: number;
     };
     status?: string | null;
 }
@@ -75,6 +77,21 @@ const statusStyle: Record<string, string> = {
 const money = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
 const initials = (name: string) => name.split(' ').filter(Boolean).slice(0, 2).map((p) => p[0]).join('').toUpperCase();
 const fmtDate = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+
+// Only two statuses: Paid and Pending (anything not paid).
+// "Late" is not a status. It is just an unpaid bill whose due date has passed.
+const DAY = 86400000;
+const toDay = (d: string) => new Date(d.slice(0, 10)).getTime();
+const todayMs = () => toDay(new Date().toLocaleDateString('en-CA')); // local date, YYYY-MM-DD
+const daysLateUnpaid = (due: string) => Math.max(0, Math.round((todayMs() - toDay(due)) / DAY));
+const daysUntilDue = (due: string) => Math.round((toDay(due) - todayMs()) / DAY);
+
+// How many days after the due date the payment was actually made (0 = on time).
+const daysPaidLate = (paymentDate: string | null, dueDate: string): number => {
+    if (!paymentDate) return 0;
+    const ms = new Date(paymentDate.slice(0, 10)).getTime() - new Date(dueDate.slice(0, 10)).getTime();
+    return Math.max(0, Math.round(ms / 86400000));
+};
 
 type ModalState =
     | { type: 'record' }
@@ -156,11 +173,16 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                     </span>
                 </div>
                 <div className="bg-white rounded-xl border border-neutral-200 p-5">
-                    <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Overdue Accounts</p>
+                    <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Late Accounts</p>
                     <p className="text-2xl font-semibold text-neutral-900">{money(summary.overdue_amount)}</p>
                     <span className="inline-block mt-2 text-xs px-2 py-1 rounded-full bg-rose-50 text-rose-600">
                         ● {summary.overdue_count} residents past due
                     </span>
+                    {(summary.paid_late_count ?? 0) > 0 && (
+                        <p className="mt-1.5 text-[11px] text-amber-600">
+                            {summary.paid_late_count} paid late this period
+                        </p>
+                    )}
                 </div>
                 <div className="bg-white rounded-xl border border-neutral-200 p-5">
                     <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Billing Period</p>
@@ -191,8 +213,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                     <option value="all">All Statuses</option>
                     <option value="paid">Paid</option>
                     <option value="pending">Pending</option>
-                    <option value="overdue">Overdue</option>
-                    <option value="rejected">Rejected</option>
+                    <option value="late">Late</option>
                 </select>
                 <div className="relative">
                     <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
@@ -225,6 +246,9 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                     <tbody className="divide-y divide-neutral-100">
                         {payments.data.map((p) => {
                             const lateFee = Number(p.late_fee ?? 0);
+                            const paid = p.status === 'paid';
+                            const lateDays = paid ? 0 : daysLateUnpaid(p.due_date);
+                            const untilDue = daysUntilDue(p.due_date);
                             return (
                                 <tr key={p.payment_id}>
                                     <td className="px-5 py-4">
@@ -252,9 +276,29 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                                     </td>
                                     <td className="px-5 py-4 text-neutral-600">{fmtDate(p.due_date)}</td>
                                     <td className="px-5 py-4">
-                                        <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[p.status]}`}>
-                                            ● {p.status}
+                                        <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[paid ? 'paid' : 'pending']}`}>
+                                            ● {paid ? 'paid' : 'pending'}
                                         </span>
+                                        {paid ? (
+                                            (() => {
+                                                const late = daysPaidLate(p.payment_date, p.due_date);
+                                                return late > 0 ? (
+                                                    <p className="mt-1 text-[10px] font-medium text-amber-600">
+                                                        Paid late · {late} day{late > 1 ? 's' : ''}
+                                                    </p>
+                                                ) : (
+                                                    <p className="mt-1 text-[10px] text-emerald-600">Paid on time</p>
+                                                );
+                                            })()
+                                        ) : lateDays > 0 ? (
+                                            <p className="mt-1 text-[10px] font-medium text-rose-600">
+                                                {lateDays} day{lateDays > 1 ? 's' : ''} late
+                                            </p>
+                                        ) : (
+                                            <p className="mt-1 text-[10px] text-neutral-400">
+                                                {untilDue === 0 ? 'Due today' : `Due in ${untilDue} day${untilDue > 1 ? 's' : ''}`}
+                                            </p>
+                                        )}
                                     </td>
                                     <td className="px-5 py-4">
                                         {p.status === 'paid' ? (
@@ -277,7 +321,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                                     </td>
                                     <td className="px-5 py-4">
                                         <div className="flex items-center justify-end gap-1.5">
-                                            {p.status === 'pending' && (
+                                            {!paid && p.status === 'pending' && p.proof_image_url && (
                                                 <>
                                                     <button
                                                         title="Verify payment"
@@ -295,7 +339,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                                                     </button>
                                                 </>
                                             )}
-                                            {p.status === 'overdue' && (
+                                            {!paid && lateDays > 0 && (
                                                 <button
                                                     title="Send reminder"
                                                     onClick={() => setModal({ type: 'remind', payment: p })}
@@ -353,7 +397,8 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                 </div>
             </div>
 
-            {modal?.type === 'record' && <RecordModal tenants={tenants} onClose={() => setModal(null)} />}
+            {modal?.type === 'record' && <PaymentFormModal mode="record" tenants={tenants} onClose={() => setModal(null)} />}
+            {modal?.type === 'edit' && <PaymentFormModal mode="edit" payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'remind' && <ReminderModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'reject' && <RejectModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'verify' && <VerifyModal payment={modal.payment} onClose={() => setModal(null)} />}
@@ -364,7 +409,6 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                     onReject={() => setModal({ type: 'reject', payment: modal.payment })}
                 />
             )}
-            {modal?.type === 'edit' && <EditModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'delete' && <DeleteModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'receipt' && (
                 <ReceiptModal
@@ -376,139 +420,305 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
     );
 }
 
-/* ---------------- Record Manual Payment (supports late / overdue) ---------------- */
+/* =====================================================================
+   Shared form pieces — used by BOTH "Record Manual Payment" and
+   "Edit Payment Record" so the two always look and behave the same.
+   ===================================================================== */
 
-function RecordModal({ tenants, onClose }: { tenants: TenantOption[]; onClose: () => void }) {
+const inputCls =
+    'w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#862846] disabled:bg-neutral-50 disabled:text-neutral-500';
+
+function Field({ label, error, hint, children }: { label: string; error?: string; hint?: string; children: ReactNode }) {
+    return (
+        <div>
+            <label className="mb-1 block text-xs font-medium text-neutral-600">{label}</label>
+            {children}
+            {hint && !error && <p className="mt-1 text-[11px] text-neutral-400">{hint}</p>}
+            {error && <p className="mt-1 text-xs text-rose-500">{error}</p>}
+        </div>
+    );
+}
+
+function SectionTitle({ children }: { children: ReactNode }) {
+    return <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-neutral-400">{children}</p>;
+}
+
+function MethodPicker({ value, onChange }: { value: string; onChange: (v: string) => void }) {
+    const options = [
+        { key: 'Cash', icon: Banknote },
+        { key: 'GCash', icon: Smartphone },
+    ];
+    return (
+        <div className="grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1">
+            {options.map(({ key, icon: Icon }) => (
+                <button
+                    key={key}
+                    type="button"
+                    onClick={() => onChange(key)}
+                    className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-sm transition ${
+                        value === key ? 'bg-white font-medium text-[#862846] shadow-sm' : 'text-neutral-500 hover:text-neutral-700'
+                    }`}
+                >
+                    <Icon className="h-4 w-4" /> {key}
+                </button>
+            ))}
+        </div>
+    );
+}
+
+function ModalShell({
+    eyebrow,
+    title,
+    subtitle,
+    onClose,
+    footer,
+    children,
+}: {
+    eyebrow: string;
+    title: string;
+    subtitle: string;
+    onClose: () => void;
+    footer: ReactNode;
+    children: ReactNode;
+}) {
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/40 p-4">
+            <div className="flex max-h-[92vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-xl">
+                {/* Header (fixed) */}
+                <div className="flex items-start justify-between border-b border-neutral-100 px-6 pb-4 pt-5">
+                    <div>
+                        <p className="mb-1 flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-wider text-rose-500">
+                            <span className="h-1.5 w-1.5 rounded-full bg-rose-500" /> {eyebrow}
+                        </p>
+                        <h2 className="text-lg font-semibold text-neutral-900">{title}</h2>
+                        <p className="text-sm text-neutral-500">{subtitle}</p>
+                    </div>
+                    <button onClick={onClose} aria-label="Close" className="rounded-md p-1 text-neutral-400 hover:bg-neutral-100 hover:text-neutral-600">
+                        <X className="h-4 w-4" />
+                    </button>
+                </div>
+
+                {/* Body (scrolls) */}
+                <div className="flex-1 overflow-y-auto px-6 py-5">{children}</div>
+
+                {/* Footer (always visible) */}
+                <div className="border-t border-neutral-100 bg-neutral-50/70 px-6 py-4">{footer}</div>
+            </div>
+        </div>
+    );
+}
+
+const FORM_ID = 'payment-form';
+
+function PaymentFormModal({
+    mode,
+    tenants = [],
+    payment,
+    onClose,
+}: {
+    mode: 'record' | 'edit';
+    tenants?: TenantOption[];
+    payment?: Payment;
+    onClose: () => void;
+}) {
+    const isEdit = mode === 'edit' && !!payment;
     const today = new Date().toISOString().slice(0, 10);
     const firstOfMonth = today.slice(0, 8) + '01';
 
-    const { data, setData, post, processing, errors } = useForm({
+    const form = useForm({
         tenant_id: '',
-        amount: '',
-        due_date: firstOfMonth,
-        payment_date: today,
-        payment_method: 'Cash',
+        address: '',
+        amount: payment?.amount ?? '',
+        payment_date: payment?.payment_date?.slice(0, 10) ?? today,
+        due_date: payment?.due_date?.slice(0, 10) ?? firstOfMonth,
+        payment_method: payment?.payment_method ?? 'Cash',
         late_fee: '',
         receipt: null as File | null,
-        notes: '',
-        address: '',
+        status: (payment ? (payment.status === 'overdue' || payment.status === 'rejected' ? 'pending' : payment.status) : 'paid') as Payment['status'],
+        notes: payment?.notes ?? '',
     });
+    const { data, setData, errors, processing } = form;
 
-    const selectedRoom = tenants.find((t) => String(t.tenant_id) === data.tenant_id)?.room ?? '';
+    const selected = tenants.find((t) => String(t.tenant_id) === data.tenant_id);
 
     const daysLate =
-        data.due_date && data.payment_date
-            ? Math.max(
-                  0,
-                  Math.floor((new Date(data.payment_date).getTime() - new Date(data.due_date).getTime()) / 86400000),
-              )
+        !isEdit && data.due_date && data.payment_date
+            ? Math.max(0, Math.floor((new Date(data.payment_date).getTime() - new Date(data.due_date).getTime()) / 86400000))
             : 0;
     const isLate = daysLate > 0;
+    const afterStatus: 'paid' | 'pending' = data.status === 'paid' ? 'paid' : 'pending';
+    const editLate = isEdit && payment ? daysPaidLate(data.payment_date, payment.due_date) : 0;
     const total = (Number(data.amount) || 0) + (isLate ? Number(data.late_fee) || 0 : 0);
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
-        post('/admin/payments', {
-            forceFormData: true,
-            preserveScroll: true,
-            onSuccess: () => onClose(),
-        });
+
+        if (isEdit && payment) {
+            form.transform((d) => ({
+                amount: d.amount,
+                payment_date: d.payment_date,
+                payment_method: d.payment_method,
+                status: d.status,
+                notes: d.notes,
+            }));
+            form.put(`/admin/payments/${payment.payment_id}`, { preserveScroll: true, onSuccess: () => onClose() });
+            return;
+        }
+
+        form.transform((d) => ({
+            tenant_id: d.tenant_id,
+            address: d.address,
+            amount: d.amount,
+            payment_date: d.payment_date,
+            due_date: d.due_date,
+            payment_method: d.payment_method,
+            late_fee: isLate ? d.late_fee : '',
+            receipt: d.receipt,
+            notes: d.notes,
+        }));
+        form.post('/admin/payments', { forceFormData: true, preserveScroll: true, onSuccess: () => onClose() });
     };
 
-    const input = 'w-full px-3 py-2 rounded-lg border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#862846]';
-    const label = 'block text-sm font-medium text-neutral-700 mb-1';
-    const err = (msg?: string) => msg && <p className="text-rose-500 text-xs mt-1">{msg}</p>;
-
     return (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-2xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto">
-                <div className="flex items-center gap-2 text-xs text-rose-500 font-medium mb-1">
-                    <span className="w-1.5 h-1.5 rounded-full bg-rose-500" /> FRONT DESK TRANSACTIONS
+        <ModalShell
+            eyebrow={isEdit ? `Payment #PAY-${payment!.payment_id}` : 'Front desk transaction'}
+            title={isEdit ? 'Edit Payment Record' : 'Record Manual Payment'}
+            subtitle={
+                isEdit
+                    ? 'Update the details of this payment. The ledger changes immediately.'
+                    : 'For rent received in person, including late or overdue payments.'
+            }
+            onClose={onClose}
+            footer={
+                <div className="flex items-center gap-3">
+                    <div className="mr-auto min-w-0">
+                        {isEdit ? (
+                            <>
+                                <p className="text-[11px] uppercase tracking-wide text-neutral-400">Status after saving</p>
+                                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs capitalize ${statusStyle[afterStatus]}`}>● {afterStatus}</span>
+                                {afterStatus === 'paid' && (
+                                    <span className={`ml-1.5 text-[11px] ${editLate > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
+                                        {editLate > 0 ? `Paid ${editLate} day${editLate > 1 ? 's' : ''} late` : 'On time'}
+                                    </span>
+                                )}
+                                {afterStatus === 'pending' && payment && daysLateUnpaid(payment.due_date) > 0 && (
+                                    <span className="ml-1.5 text-[11px] text-rose-600">
+                                        {daysLateUnpaid(payment.due_date)} day{daysLateUnpaid(payment.due_date) > 1 ? 's' : ''} late
+                                    </span>
+                                )}
+                            </>
+                        ) : (
+                            <>
+                                <p className="text-[11px] uppercase tracking-wide text-neutral-400">Total to collect</p>
+                                <p className="text-lg font-semibold leading-tight text-[#862846]">{money(total)}</p>
+                            </>
+                        )}
+                    </div>
+                    <button type="button" onClick={onClose} className="rounded-lg border border-neutral-300 bg-white px-4 py-2.5 text-sm text-neutral-600 hover:bg-neutral-50">
+                        Cancel
+                    </button>
+                    <button
+                        type="submit"
+                        form={FORM_ID}
+                        disabled={processing}
+                        className="flex items-center gap-1.5 rounded-lg px-5 py-2.5 text-sm font-medium text-white disabled:opacity-60"
+                        style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                    >
+                        <CheckCircle2 className="h-4 w-4" />
+                        {processing ? 'Saving...' : isEdit ? 'Save Changes' : 'Save Payment'}
+                    </button>
                 </div>
-                <h2 className="text-lg font-semibold text-neutral-900">Record Manual Payment</h2>
-                <p className="text-sm text-neutral-500 mb-5">Use this for payments received in person, including late or overdue rent.</p>
-
-                <form onSubmit={submit} className="space-y-4">
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className={label}>Resident *</label>
-                            <select
-                                value={data.tenant_id}
-                                onChange={(e) => {
-                                    const t = tenants.find((x) => String(x.tenant_id) === e.target.value);
-                                    setData({ ...data, tenant_id: e.target.value, address: t?.address ?? '' });
-                                }}
-                                className={input}
-                            >
-                                <option value="">Select resident</option>
-                                {tenants.map((t) => (
-                                    <option key={t.tenant_id} value={t.tenant_id}>
-                                        {t.name} (Room {t.room})
-                                    </option>
-                                ))}
-                            </select>
-                            {err(errors.tenant_id)}
+            }
+        >
+            <form id={FORM_ID} onSubmit={submit} className="space-y-6">
+                {/* 1. Resident */}
+                <section>
+                    <SectionTitle>Resident</SectionTitle>
+                    {isEdit && payment ? (
+                        <div className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
+                            <div className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-100 text-xs font-semibold text-[#862846]">
+                                {initials(payment.tenant.user.full_name)}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                                <p className="truncate text-sm font-medium text-neutral-900">{payment.tenant.user.full_name}</p>
+                                <p className="text-xs text-neutral-400">Room {payment.tenant.room?.room_number ?? '—'}</p>
+                            </div>
+                            <span className="rounded-full bg-white px-2.5 py-1 text-[11px] text-neutral-500 ring-1 ring-neutral-200">
+                                Due {fmtDate(payment.due_date)}
+                            </span>
                         </div>
-                        <div>
-                            <label className={label}>Room</label>
-                            <input value={selectedRoom} disabled className={`${input} bg-neutral-50 text-neutral-500`} />
+                    ) : (
+                        <div className="space-y-3">
+                            <div className="grid grid-cols-3 gap-3">
+                                <div className="col-span-2">
+                                    <Field label="Resident *" error={errors.tenant_id}>
+                                        <select
+                                            value={data.tenant_id}
+                                            onChange={(e) => {
+                                                const t = tenants.find((x) => String(x.tenant_id) === e.target.value);
+                                                setData({ ...data, tenant_id: e.target.value, address: t?.address ?? '' });
+                                            }}
+                                            className={inputCls}
+                                        >
+                                            <option value="">Select resident</option>
+                                            {tenants.map((t) => (
+                                                <option key={t.tenant_id} value={t.tenant_id}>
+                                                    {t.name}
+                                                </option>
+                                            ))}
+                                        </select>
+                                    </Field>
+                                </div>
+                                <Field label="Room">
+                                    <input value={selected?.room ?? ''} disabled placeholder="—" className={inputCls} />
+                                </Field>
+                            </div>
+                            <Field label="Address" error={errors.address} hint="Auto-filled from the tenant record. Appears on the receipt.">
+                                <input value={data.address} onChange={(e) => setData('address', e.target.value)} className={inputCls} />
+                            </Field>
                         </div>
-                    </div>
+                    )}
+                </section>
 
-                    <div>
-                        <label className={label}>Address</label>
-                        <input
-                            value={data.address}
-                            onChange={(e) => setData('address', e.target.value)}
-                            placeholder="Auto-filled from the tenant record"
-                            className={input}
-                        />
-                        {err(errors.address)}
-                    </div>
-
+                {/* 2. Payment */}
+                <section>
+                    <SectionTitle>Payment</SectionTitle>
                     <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className={label}>Amount (₱) *</label>
+                        <Field label={isEdit ? 'Amount (₱)' : 'Amount (₱) *'} error={errors.amount}>
                             <input
                                 type="number"
                                 step="0.01"
+                                min="0"
                                 value={data.amount}
                                 onChange={(e) => setData('amount', e.target.value)}
-                                className={input}
+                                placeholder="0.00"
+                                className={inputCls}
                             />
-                            {err(errors.amount)}
-                        </div>
-                        <div>
-                            <label className={label}>Payment Date *</label>
+                        </Field>
+                        <Field label={isEdit ? 'Payment date' : 'Payment date *'} error={errors.payment_date}>
+                            <input type="date" value={data.payment_date} onChange={(e) => setData('payment_date', e.target.value)} className={inputCls} />
+                        </Field>
+                        <Field label="Due date" error={errors.due_date} hint={isEdit ? 'Fixed once the bill is created.' : undefined}>
                             <input
                                 type="date"
-                                value={data.payment_date}
-                                onChange={(e) => setData('payment_date', e.target.value)}
-                                className={input}
+                                value={data.due_date}
+                                disabled={isEdit}
+                                onChange={(e) => setData('due_date', e.target.value)}
+                                className={inputCls}
                             />
-                            {err(errors.payment_date)}
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className={label}>Due Date *</label>
-                        <input
-                            type="date"
-                            value={data.due_date}
-                            onChange={(e) => setData('due_date', e.target.value)}
-                            className={input}
-                        />
-                        {err(errors.due_date)}
+                        </Field>
+                        <Field label="Method" error={errors.payment_method}>
+                            <MethodPicker value={data.payment_method} onChange={(v) => setData('payment_method', v)} />
+                        </Field>
                     </div>
 
                     {isLate && (
-                        <div className="rounded-lg border border-amber-200 bg-amber-50 p-3 space-y-3">
-                            <div className="flex items-center gap-2 text-sm font-medium text-amber-700">
-                                <AlertTriangle className="w-4 h-4" />
-                                Late payment — {daysLate} day{daysLate > 1 ? 's' : ''} past due
-                            </div>
-                            <div>
-                                <label className={label}>Late Fee / Penalty (₱) (Optional)</label>
+                        <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
+                            <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                                <AlertTriangle className="h-3.5 w-3.5" />
+                                {daysLate} day{daysLate > 1 ? 's' : ''} past due. Add a penalty if it applies.
+                            </p>
+                            <Field label="Late fee / penalty (₱), optional" error={errors.late_fee}>
                                 <input
                                     type="number"
                                     step="0.01"
@@ -516,94 +726,61 @@ function RecordModal({ tenants, onClose }: { tenants: TenantOption[]; onClose: (
                                     value={data.late_fee}
                                     onChange={(e) => setData('late_fee', e.target.value)}
                                     placeholder="0.00"
-                                    className={input}
+                                    className={inputCls}
                                 />
-                                {err(errors.late_fee)}
-                            </div>
-                            <div className="flex justify-between text-sm pt-2 border-t border-amber-200">
-                                <span className="text-amber-700">Total to collect</span>
-                                <span className="font-semibold text-[#862846]">{money(total)}</span>
-                            </div>
+                            </Field>
                         </div>
                     )}
 
-                    <div>
-                        <label className={label}>Payment Method *</label>
-                        <div className="grid grid-cols-2 gap-3">
-                            <button
-                                type="button"
-                                onClick={() => setData('payment_method', 'Cash')}
-                                className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm ${
-                                    data.payment_method === 'Cash'
-                                        ? 'border-[#862846] text-[#862846] bg-rose-50'
-                                        : 'border-neutral-300 text-neutral-600'
-                                }`}
-                            >
-                                <Banknote className="w-4 h-4" /> Cash
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setData('payment_method', 'GCash')}
-                                className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm ${
-                                    data.payment_method === 'GCash'
-                                        ? 'border-[#862846] text-[#862846] bg-rose-50'
-                                        : 'border-neutral-300 text-neutral-600'
-                                }`}
-                            >
-                                <Smartphone className="w-4 h-4" /> GCash
-                            </button>
+                    {isEdit && (
+                        <div className="mt-3">
+                            <Field label="Payment status" hint="Unpaid bills past the due date are flagged as late automatically.">
+                                <select
+                                    value={data.status}
+                                    onChange={(e) => setData('status', e.target.value as Payment['status'])}
+                                    className={inputCls}
+                                >
+                                    <option value="pending">Pending</option>
+                                    <option value="paid">Paid (settled and verified)</option>
+                                </select>
+                            </Field>
                         </div>
-                        {err(errors.payment_method)}
-                    </div>
+                    )}
+                </section>
 
-                    <div>
-                        <label className={label}>Attach Receipt Photo (Optional)</label>
-                        <label className="flex flex-col items-center justify-center gap-1 border border-dashed border-neutral-300 rounded-lg py-4 text-xs text-neutral-500 cursor-pointer hover:bg-neutral-50">
-                            {data.receipt ? data.receipt.name : 'Click to upload receipt photo or drag & drop'}
-                            <span className="text-[10px] text-neutral-400">JPG, PNG up to 5MB</span>
-                            <input
-                                type="file"
-                                accept="image/*"
-                                className="hidden"
-                                onChange={(e) => setData('receipt', e.target.files?.[0] ?? null)}
+                {/* 3. Attachments & notes */}
+                <section>
+                    <SectionTitle>{isEdit ? 'Notes' : 'Receipt & notes'}</SectionTitle>
+                    <div className="space-y-3">
+                        {!isEdit && (
+                            <Field label="Receipt photo (optional)" error={errors.receipt}>
+                                <label className="flex cursor-pointer items-center gap-3 rounded-lg border border-dashed border-neutral-300 px-3 py-2.5 text-sm text-neutral-500 hover:bg-neutral-50">
+                                    <Upload className="h-4 w-4 shrink-0 text-neutral-400" />
+                                    <span className="truncate">{data.receipt ? data.receipt.name : 'Click to upload (JPG or PNG, up to 5MB)'}</span>
+                                    <input type="file" accept="image/*" className="hidden" onChange={(e) => setData('receipt', e.target.files?.[0] ?? null)} />
+                                </label>
+                            </Field>
+                        )}
+                        <Field label={isEdit ? 'Internal notes (staff only)' : 'Notes (optional)'}>
+                            <textarea
+                                value={data.notes}
+                                onChange={(e) => setData('notes', e.target.value)}
+                                rows={2}
+                                placeholder={isEdit ? 'Visible to staff only' : 'Paid in full for October rent at the front desk'}
+                                className={inputCls}
                             />
-                        </label>
-                        {err(errors.receipt)}
+                        </Field>
                     </div>
+                </section>
 
-                    <div>
-                        <label className={label}>Notes (Optional)</label>
-                        <input
-                            value={data.notes}
-                            onChange={(e) => setData('notes', e.target.value)}
-                            placeholder="Paid in full for October rent at front desk"
-                            className={input}
-                        />
-                    </div>
-
-                    <div className="flex gap-3 pt-2">
-                        <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-lg border border-neutral-300 text-sm text-neutral-600">
-                            Cancel
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={processing}
-                            className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
-                            style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
-                        >
-                            <CheckCircle2 className="w-4 h-4" />
-                            {processing ? 'Saving...' : 'Save Payment'}
-                        </button>
-                    </div>
-                    <p className={`text-xs flex items-center gap-1 ${isLate ? 'text-amber-600' : 'text-emerald-600'}`}>
-                        <Check className="w-3 h-3" />
-                        {isLate
-                            ? 'This will be recorded as a late payment and marked Paid.'
-                            : 'This payment will be marked as Paid immediately.'}
+                {!isEdit && (
+                    <p className={`flex items-center gap-1.5 text-xs ${isLate ? 'text-amber-600' : 'text-emerald-600'}`}>
+                        <Check className="h-3.5 w-3.5" />
+                        {isLate ? 'Will be recorded as a late payment and marked Paid.' : 'Will be marked Paid immediately.'}
                     </p>
-                </form>
-            </div>
-        </div>
+                )}
+            </form>
+        </ModalShell>
     );
 }
 
@@ -883,136 +1060,6 @@ function ProofModal({ payment, onClose, onReject }: { payment: Payment; onClose:
                         {processing ? 'Approving...' : 'Approve Payment'}
                     </button>
                 </div>
-            </div>
-        </div>
-    );
-}
-
-/* ---------------- Edit Payment ---------------- */
-
-function EditModal({ payment, onClose }: { payment: Payment; onClose: () => void }) {
-    const { data, setData, put, processing, errors } = useForm({
-        amount: payment.amount,
-        payment_date: payment.payment_date?.slice(0, 10) ?? '',
-        payment_method: payment.payment_method,
-        status: payment.status,
-        notes: payment.notes ?? '',
-    });
-
-    const submit: FormEventHandler = (e) => {
-        e.preventDefault();
-        put(`/admin/payments/${payment.payment_id}`, { preserveScroll: true, onSuccess: () => onClose() });
-    };
-
-    const input = 'w-full px-3 py-2 rounded-lg border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#862846]';
-    const label = 'block text-sm font-medium text-neutral-700 mb-1';
-    const err = (msg?: string) => msg && <p className="text-rose-500 text-xs mt-1">{msg}</p>;
-
-    return (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-2xl w-full max-w-lg p-6 max-h-[90vh] overflow-y-auto">
-                <p className="text-xs text-rose-500 font-medium mb-1">PAYMENT DETAILS · ID #PAY-{payment.payment_id}</p>
-                <h2 className="text-lg font-semibold text-neutral-900">Edit Payment Record</h2>
-                <p className="text-sm text-neutral-500 mb-5">
-                    Modify payment details for {payment.tenant.user.full_name} (Room {payment.tenant.room?.room_number ?? '—'}).
-                </p>
-
-                <div className="flex items-center gap-3 rounded-lg bg-neutral-50 border border-neutral-200 p-3 mb-4">
-                    <div className="w-9 h-9 rounded-full bg-rose-100 text-[#862846] flex items-center justify-center text-xs font-semibold">
-                        {initials(payment.tenant.user.full_name)}
-                    </div>
-                    <div>
-                        <p className="text-sm font-medium text-neutral-900">{payment.tenant.user.full_name}</p>
-                        <p className="text-xs text-neutral-400">Room {payment.tenant.room?.room_number ?? '—'}</p>
-                    </div>
-                </div>
-
-                <form onSubmit={submit} className="space-y-4">
-                    <div className="grid grid-cols-2 gap-3">
-                        <div>
-                            <label className={label}>Amount (₱)</label>
-                            <input
-                                type="number"
-                                step="0.01"
-                                value={data.amount}
-                                onChange={(e) => setData('amount', e.target.value)}
-                                className={input}
-                            />
-                            {err(errors.amount)}
-                        </div>
-                        <div>
-                            <label className={label}>Payment Date</label>
-                            <input
-                                type="date"
-                                value={data.payment_date}
-                                onChange={(e) => setData('payment_date', e.target.value)}
-                                className={input}
-                            />
-                            {err(errors.payment_date)}
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className={label}>Payment Method</label>
-                        <div className="grid grid-cols-2 gap-3">
-                            <button
-                                type="button"
-                                onClick={() => setData('payment_method', 'GCash')}
-                                className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm ${
-                                    data.payment_method === 'GCash' ? 'border-[#862846] text-[#862846] bg-rose-50' : 'border-neutral-300 text-neutral-600'
-                                }`}
-                            >
-                                <Smartphone className="w-4 h-4" /> GCash
-                            </button>
-                            <button
-                                type="button"
-                                onClick={() => setData('payment_method', 'Cash')}
-                                className={`flex items-center gap-2 px-3 py-2.5 rounded-lg border text-sm ${
-                                    data.payment_method === 'Cash' ? 'border-[#862846] text-[#862846] bg-rose-50' : 'border-neutral-300 text-neutral-600'
-                                }`}
-                            >
-                                <Banknote className="w-4 h-4" /> Cash Over-the-Counter
-                            </button>
-                        </div>
-                    </div>
-
-                    <div>
-                        <label className={label}>Payment Status</label>
-                        <select value={data.status} onChange={(e) => setData('status', e.target.value as Payment['status'])} className={input}>
-                            <option value="pending">Pending</option>
-                            <option value="paid">Paid — Settled & Verified</option>
-                            <option value="overdue">Overdue</option>
-                            <option value="rejected">Rejected</option>
-                        </select>
-                    </div>
-
-                    <div>
-                        <label className={label}>Internal Administration Notes</label>
-                        <textarea
-                            value={data.notes}
-                            onChange={(e) => setData('notes', e.target.value)}
-                            rows={2}
-                            placeholder="Visible to staff only"
-                            className={input}
-                        />
-                    </div>
-
-                    <p className="text-xs text-neutral-400">Changes will update the payments ledger and resident billing history immediately.</p>
-
-                    <div className="flex gap-3 pt-2">
-                        <button type="button" onClick={onClose} className="flex-1 py-2.5 rounded-lg border border-neutral-300 text-sm text-neutral-600">
-                            Cancel
-                        </button>
-                        <button
-                            type="submit"
-                            disabled={processing}
-                            className="flex-1 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
-                            style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
-                        >
-                            {processing ? 'Saving...' : 'Save Changes'}
-                        </button>
-                    </div>
-                </form>
             </div>
         </div>
     );

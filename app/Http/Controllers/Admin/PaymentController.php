@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\TenantProfile;
 use Carbon\Carbon;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Log;
@@ -20,6 +21,11 @@ class PaymentController extends Controller
         $month = $request->input('month', now()->format('Y-m'));
         $start = Carbon::createFromFormat('Y-m', $month)->startOfMonth();
         $end = $start->copy()->endOfMonth();
+        $today = now()->toDateString();
+
+        // Only two statuses are stored/shown: paid and pending (anything not paid).
+        // "Late" is NOT a status: it is simply an unpaid bill whose due date has passed.
+        $isLate = fn (Builder $q) => $q->where('status', '!=', 'paid')->whereDate('due_date', '<', $today);
 
         // Show a record in the month it was due OR the month it was actually paid,
         // so late payments appear in both places.
@@ -34,7 +40,18 @@ class PaymentController extends Controller
                 'tenant.user:user_id,full_name,username,contact_number',
                 'tenant.room:room_id,room_number',
             ])
-            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
+            ->when($request->filled('status'), function ($q) use ($request, $isLate) {
+                return match ($request->status) {
+                    'paid' => $q->where('status', 'paid'),
+                    'pending' => $q->where('status', '!=', 'paid'),
+                    // Late = unpaid and past due, OR paid after the due date.
+                    'late' => $q->where(function ($w) use ($isLate) {
+                        $w->where(fn ($u) => $isLate($u))
+                            ->orWhere(fn ($p) => $p->where('status', 'paid')->whereColumn('payment_date', '>', 'due_date'));
+                    }),
+                    default => $q,
+                };
+            })
             ->when($request->filled('search'), function ($q) use ($request) {
                 $term = '%' . $request->search . '%';
                 $q->whereHas('tenant', function ($t) use ($term) {
@@ -47,13 +64,20 @@ class PaymentController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        // Money actually received in the selected month (late payments count in the month paid).
-        $collected = (float) Payment::where('status', 'paid')
-            ->whereBetween('payment_date', [$start, $end])
-            ->sum('amount');
-        $target = (float) (clone $base)->where('status', '!=', 'rejected')->sum('amount');
-        $pending = (clone $base)->where('status', 'pending');
-        $overdue = (clone $base)->where('status', 'overdue');
+        // Total collected = every PAID record in the list for this period (same records the table shows),
+        // so the card always adds up with the rows below it.
+        $paidThisPeriod = (clone $base)->where('status', 'paid');
+        $collected = (float) (clone $paidThisPeriod)->sum('amount');
+        $paidLate = (clone $paidThisPeriod)->whereColumn('payment_date', '>', 'due_date')->count();
+        $target = (float) (clone $base)->sum('amount');
+
+        // These two are "right now" numbers, so they ignore the month filter:
+        //  - Pending verification: a proof was uploaded and the admin has not decided yet.
+        //  - Late accounts: unpaid bills whose due date has already passed (any month).
+        $pending = Payment::where('status', 'pending')
+            ->whereNotNull('proof_image_url')
+            ->where('proof_image_url', '!=', '');
+        $late = $isLate(Payment::query());
 
         return Inertia::render('admin/payments/index', [
             'payments' => $list,
@@ -74,8 +98,9 @@ class PaymentController extends Controller
                 'target_pct' => $target > 0 ? (int) round($collected / $target * 100) : 0,
                 'pending_verification' => (float) $pending->sum('amount'),
                 'pending_count' => $pending->count(),
-                'overdue_amount' => (float) $overdue->sum('amount'),
-                'overdue_count' => $overdue->count(),
+                'overdue_amount' => (float) $late->sum('amount'),
+                'overdue_count' => (clone $late)->distinct()->count('tenant_id'), // residents, not records
+                'paid_late_count' => $paidLate,
             ],
             'status' => session('status'),
         ]);
@@ -127,7 +152,7 @@ class PaymentController extends Controller
         // Settle the unpaid bill for the DUE month if there is one, otherwise create a new record.
         $existing = Payment::where('tenant_id', $tenant->tenant_id)
             ->whereBetween('due_date', [$dueDate->copy()->startOfMonth(), $dueDate->copy()->endOfMonth()])
-            ->whereIn('status', ['pending', 'overdue'])
+            ->where('status', '!=', 'paid')
             ->first();
 
         if ($existing) {
@@ -145,13 +170,18 @@ class PaymentController extends Controller
 
     public function update(Request $request, Payment $payment): RedirectResponse
     {
+        // Only Pending or Paid can be chosen. "Late" is worked out from the due date.
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'min:0.01'],
             'payment_date' => ['nullable', 'date'],
             'payment_method' => ['required', 'in:Cash,GCash'],
-            'status' => ['required', 'in:pending,paid,overdue,rejected'],
+            'status' => ['required', 'in:pending,paid'],
             'notes' => ['nullable', 'string', 'max:500'],
         ]);
+
+        if ($data['status'] === 'paid') {
+            $data['rejection_reason'] = null;
+        }
 
         $payment->update($data);
 
@@ -195,6 +225,8 @@ class PaymentController extends Controller
             'rejection_reason' => ['nullable', 'string', 'max:255'],
         ]);
 
+        // Kept as "rejected" in the database so the tenant sees why and can re-upload.
+        // The admin screens show it as Pending (with a "days late" note if past the due date).
         $payment->update([
             'status' => 'rejected',
             'rejection_reason' => $data['rejection_reason'] ?? null,

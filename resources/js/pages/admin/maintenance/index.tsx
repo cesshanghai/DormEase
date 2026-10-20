@@ -175,10 +175,10 @@ export default function MaintenanceIndex({
             >
                 <div>
                     <p className="flex items-center gap-1.5 text-[10px] text-white/70 uppercase tracking-wider mb-2">
-                        <Building2 className="w-3.5 h-3.5" /> Residential Inventory
+                        <Building2 className="w-3.5 h-3.5" /> Tenant Inventory
                     </p>
                     <h1 className="text-2xl font-semibold mb-1">Maintenance Requests</h1>
-                    <p className="text-white/70 text-sm max-w-sm">Resolve room issues and repairs submitted by residents.</p>
+                    <p className="text-white/70 text-sm max-w-sm">Resolve room issues and repairs submitted by tenants.</p>
                 </div>
                 <button
                     onClick={() => setLogging(true)}
@@ -199,7 +199,7 @@ export default function MaintenanceIndex({
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && applyFilters(search, category)}
-                        placeholder="Search room, resident, or item..."
+                        placeholder="Search room, tenant, or item..."
                         className="w-full pl-9 pr-3 py-2 rounded-lg bg-neutral-50 text-sm focus:outline-none focus:ring-2 focus:ring-[#862846]"
                     />
                 </div>
@@ -420,7 +420,7 @@ function LogWorkOrderModal({
                     </button>
                 </div>
                 <p className="text-xs text-neutral-500 mb-5">
-                    Use this to log an issue that wasn't reported through a resident's app — staff observations, walk-in reports, or
+                    Use this to log an issue that wasn't reported through a tenant's app — staff observations, walk-in reports, or
                     scheduled upkeep.
                 </p>
 
@@ -644,7 +644,7 @@ function TicketDetailModal({
         {
             title: 'Ticket Reported',
             note: request.tenant
-                ? `Submitted by ${request.tenant.user?.full_name ?? 'resident'} via Resident Mobile App`
+                ? `Submitted by ${request.tenant.user?.full_name ?? 'tenant'} via Tenant Mobile App`
                 : `Logged by ${request.reported_by ?? 'staff'} (staff observation)`,
             time: request.created_at,
             done: true,
@@ -684,7 +684,7 @@ function TicketDetailModal({
                         <div className="relative mb-4 rounded-xl overflow-hidden">
                             <img src={request.photo_url} alt="" className="w-full h-40 object-cover" />
                             <span className="absolute bottom-2 left-2 flex items-center gap-1 text-[10px] bg-white/90 text-neutral-700 px-2 py-0.5 rounded-full">
-                                <Camera className="w-3 h-3" /> Attached by {request.tenant ? 'Resident' : 'Staff'}
+                                <Camera className="w-3 h-3" /> Attached by {request.tenant ? 'Tenant' : 'Staff'}
                             </span>
                             {fileName && (
                                 <span className="absolute bottom-2 right-2 text-[10px] bg-black/50 text-white px-2 py-0.5 rounded-full max-w-[45%] truncate">
@@ -701,7 +701,7 @@ function TicketDetailModal({
                                 <User className="w-3.5 h-3.5 text-neutral-400" /> {reporterLabel(request)}
                             </p>
                             <p className="text-[11px] text-neutral-400 ml-5">
-                                {request.tenant ? `Resident${request.tenant.bed_number ? ` · Bed ${request.tenant.bed_number}` : ''}` : 'Staff'}
+                                {request.tenant ? `Tenant${request.tenant.bed_number ? ` · Bed ${request.tenant.bed_number}` : ''}` : 'Staff'}
                             </p>
                         </div>
                         <div>

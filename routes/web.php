@@ -3,6 +3,7 @@
 use App\Http\Controllers\Admin\AnnouncementController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\MaintenanceController;
+use App\Http\Controllers\Admin\NotificationController;
 use App\Http\Controllers\Admin\PaymentController;
 use App\Http\Controllers\Admin\PsgcController;
 use App\Http\Controllers\Admin\RoomController;
@@ -30,6 +31,9 @@ Route::prefix('portal/room')->name('portal.room.')->group(function () {
 // Admin & Staff
 Route::middleware(['auth', 'role:admin,staff'])->prefix('admin')->name('admin.')->group(function () {
     Route::get('/dashboard', [DashboardController::class, 'index'])->name('dashboard');
+
+    // Bell menu in the top bar
+    Route::get('notifications', [NotificationController::class, 'index'])->name('notifications');
 
     Route::resource('rooms', RoomController::class)->parameters(['rooms' => 'room']);
 

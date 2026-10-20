@@ -39,6 +39,7 @@ interface RoomOption {
     capacity: number;
     status: string;
     free: number;
+    taken_beds?: string[]; // bed labels already used in this room (sent by the controller)
 }
 
 interface Credentials {
@@ -90,6 +91,12 @@ const RELATIONSHIPS = [
     'Friend',
     'Other',
 ];
+
+/** Bed labels for a room: A, B, C ... (one per capacity slot). */
+const bedLabels = (capacity: number) =>
+    Array.from({ length: Math.max(capacity, 0) }, (_, i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1)));
+
+const sameBed = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
 
 interface GeoItem {
     code: string;
@@ -417,6 +424,7 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
                     key={modal.tenant?.tenant_id ?? 'new'}
                     tenant={modal.tenant}
                     rooms={rooms}
+                    pageTenants={tenants.data}
                     onClose={() => setModal({ open: false, tenant: null })}
                 />
             )}
@@ -663,7 +671,17 @@ function AddressPicker({
     );
 }
 
-function TenantModal({ tenant, rooms, onClose }: { tenant: Tenant | null; rooms: RoomOption[]; onClose: () => void }) {
+function TenantModal({
+    tenant,
+    rooms,
+    pageTenants,
+    onClose,
+}: {
+    tenant: Tenant | null;
+    rooms: RoomOption[];
+    pageTenants: Tenant[];
+    onClose: () => void;
+}) {
     const editing = tenant !== null;
     const [usernameTouched, setUsernameTouched] = useState(editing);
     const ec = parseEmergency(tenant);
@@ -688,6 +706,34 @@ function TenantModal({ tenant, rooms, onClose }: { tenant: Tenant | null; rooms:
     });
 
     const roomOptions = rooms.filter((r) => r.status !== 'maintenance' && (r.free > 0 || r.room_id === tenant?.room_id));
+
+    // Beds already used by OTHER tenants in a room (this tenant's own bed stays selectable while editing).
+    const takenBeds = (room: RoomOption): string[] => {
+        const fromServer = room.taken_beds ?? [];
+        const fromPage = pageTenants
+            .filter((t) => t.room_id === room.room_id && t.bed_number && t.tenant_id !== tenant?.tenant_id)
+            .map((t) => t.bed_number as string);
+        const own = tenant?.room_id === room.room_id ? tenant?.bed_number : null;
+        return [...fromServer, ...fromPage].filter((b) => !own || !sameBed(b, own));
+    };
+
+    const availableBeds = (room: RoomOption): string[] => {
+        const taken = takenBeds(room);
+        const list = bedLabels(room.capacity).filter((b) => !taken.some((t) => sameBed(t, b)));
+        const own = tenant?.room_id === room.room_id ? tenant?.bed_number : null;
+        if (own && !list.some((b) => sameBed(b, own))) list.unshift(own);
+        return list;
+    };
+
+    const selectedRoom = rooms.find((r) => String(r.room_id) === data.room_id) ?? null;
+    const bedsForSelected = selectedRoom ? availableBeds(selectedRoom) : [];
+
+    const changeRoom = (id: string) => {
+        const room = rooms.find((r) => String(r.room_id) === id);
+        const beds = room ? availableBeds(room) : [];
+        const keep = tenant && String(tenant.room_id) === id ? (tenant.bed_number ?? '') : '';
+        setData({ ...data, room_id: id, bed_number: keep || beds[0] || '' });
+    };
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
@@ -758,24 +804,36 @@ function TenantModal({ tenant, rooms, onClose }: { tenant: Tenant | null; rooms:
                     <div className="grid grid-cols-2 gap-3">
                         <div>
                             <label className={label}>Room</label>
-                            <select value={data.room_id} onChange={(e) => setData('room_id', e.target.value)} className={input}>
+                            <select value={data.room_id} onChange={(e) => changeRoom(e.target.value)} className={input}>
                                 <option value="">Select a room</option>
-                                {roomOptions.map((r) => (
-                                    <option key={r.room_id} value={r.room_id}>
-                                        {r.room_number} ({r.free} free)
-                                    </option>
-                                ))}
+                                {roomOptions.map((r) => {
+                                    const beds = availableBeds(r);
+                                    return (
+                                        <option key={r.room_id} value={r.room_id}>
+                                            {r.room_number} ({beds.length > 0 ? `Bed ${beds.join(', ')} free` : `${r.free} free`})
+                                        </option>
+                                    );
+                                })}
                             </select>
                             {err(errors.room_id)}
                         </div>
                         <div>
                             <label className={label}>Bed Number</label>
-                            <input
+                            <select
                                 value={data.bed_number}
                                 onChange={(e) => setData('bed_number', e.target.value)}
-                                placeholder="A"
-                                className={input}
-                            />
+                                disabled={!selectedRoom}
+                                className={`${input} disabled:bg-neutral-50 disabled:text-neutral-400`}
+                            >
+                                <option value="">
+                                    {!selectedRoom ? 'Select a room first' : bedsForSelected.length === 0 ? 'No free bed' : 'Select a bed'}
+                                </option>
+                                {bedsForSelected.map((b) => (
+                                    <option key={b} value={b}>
+                                        Bed {b}
+                                    </option>
+                                ))}
+                            </select>
                             {err(errors.bed_number)}
                         </div>
                     </div>

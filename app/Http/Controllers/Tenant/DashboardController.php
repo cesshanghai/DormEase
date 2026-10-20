@@ -3,9 +3,11 @@
 namespace App\Http\Controllers\Tenant;
 
 use App\Http\Controllers\Controller;
+use App\Models\Announcement;
 use App\Models\Payment;
 use App\Models\TenantProfile;
 use Illuminate\Http\Request;
+use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -66,9 +68,30 @@ class DashboardController extends Controller
             'rent' => $rent,
             'payment' => $paymentData,
             'address' => $profile?->address,
-            'announcements' => [], // wala pa tayong announcements module
+            'announcements' => $this->announcements(),
             'status' => $request->session()->get('status'),
         ]);
+    }
+
+    /**
+     * Latest announcements, newest first.
+     * Table columns: announcement_id, title, message, posted_by, posted_at.
+     */
+    private function announcements(): array
+    {
+        return Announcement::query()
+            ->orderByDesc('posted_at')
+            ->take(5)
+            ->get()
+            ->map(fn ($a) => [
+                'id' => $a->announcement_id,
+                'title' => $a->title,
+                'body' => $a->message,
+                'date' => $a->posted_at
+                    ? Carbon::parse($a->posted_at)->format('M d, Y')
+                    : '',
+            ])
+            ->all();
     }
 
     /**

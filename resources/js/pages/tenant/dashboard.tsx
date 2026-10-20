@@ -1,24 +1,31 @@
 import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import type { LucideIcon } from 'lucide-react';
 import {
+    AlertTriangle,
     Bell,
     Building2,
+    CheckCheck,
+    CheckCircle2,
     ChevronRight,
+    Clock,
     Eraser,
     Eye,
     FileText,
     Heart,
+    KeyRound,
     LoaderCircle,
     LogOut,
     Megaphone,
     PenLine,
     Printer,
     Receipt,
+    Settings,
     Sparkles,
     Upload,
     Wrench,
     X,
 } from 'lucide-react';
-import { FormEventHandler, ReactNode, useEffect, useRef, useState } from 'react';
+import { FormEventHandler, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
 interface Announcement {
     id: number;
@@ -51,6 +58,18 @@ interface Props {
 interface Shared {
     auth: { user: { full_name: string } };
     [key: string]: unknown;
+}
+
+type NoticeAction = 'upload' | 'view' | 'receipt' | 'sign' | 'announcements';
+
+interface Notice {
+    id: string;
+    icon: LucideIcon;
+    tone: string;
+    title: string;
+    body: string;
+    time: string;
+    action: NoticeAction;
 }
 
 const maroon = 'linear-gradient(135deg, #862846 0%, #5a1029 100%)';
@@ -86,12 +105,182 @@ const Submit = ({ busy, disabled = false, children }: { busy: boolean; disabled?
     </button>
 );
 
+/* ---------------- Header menus ---------------- */
+
+const READ_KEY = 'dormease:tenant-read-notifications';
+
+const loadRead = (): string[] => {
+    try {
+        return JSON.parse(localStorage.getItem(READ_KEY) ?? '[]');
+    } catch {
+        return [];
+    }
+};
+
+const saveRead = (ids: string[]) => {
+    try {
+        localStorage.setItem(READ_KEY, JSON.stringify(ids.slice(-100)));
+    } catch {
+        // Storage can be blocked; read marks then last only until the page reloads.
+    }
+};
+
+function useClickOutside(ref: React.RefObject<HTMLElement | null>, onOutside: () => void, active: boolean) {
+    useEffect(() => {
+        if (!active) return;
+        const onDown = (e: MouseEvent) => {
+            if (ref.current && !ref.current.contains(e.target as Node)) onOutside();
+        };
+        const onKey = (e: KeyboardEvent) => e.key === 'Escape' && onOutside();
+        document.addEventListener('mousedown', onDown);
+        document.addEventListener('keydown', onKey);
+        return () => {
+            document.removeEventListener('mousedown', onDown);
+            document.removeEventListener('keydown', onKey);
+        };
+    }, [ref, onOutside, active]);
+}
+
+function NotificationMenu({ notices, onAction }: { notices: Notice[]; onAction: (a: NoticeAction) => void }) {
+    const [open, setOpen] = useState(false);
+    const [read, setRead] = useState<string[]>(loadRead);
+    const ref = useRef<HTMLDivElement>(null);
+    const close = useCallback(() => setOpen(false), []);
+    useClickOutside(ref, close, open);
+
+    const unread = notices.filter((n) => !read.includes(n.id)).length;
+
+    const markRead = (id: string) =>
+        setRead((prev) => {
+            if (prev.includes(id)) return prev;
+            const next = [...prev, id];
+            saveRead(next);
+            return next;
+        });
+
+    const markAll = () =>
+        setRead((prev) => {
+            const next = Array.from(new Set([...prev, ...notices.map((n) => n.id)]));
+            saveRead(next);
+            return next;
+        });
+
+    const openItem = (n: Notice) => {
+        markRead(n.id);
+        setOpen(false);
+        onAction(n.action);
+    };
+
+    return (
+        <div ref={ref} className="relative">
+            <button
+                type="button"
+                aria-label="Notifications"
+                onClick={() => setOpen((o) => !o)}
+                className="relative flex h-8 w-8 items-center justify-center rounded-full bg-white text-neutral-500 hover:bg-neutral-100"
+            >
+                <Bell className="h-4 w-4" />
+                {unread > 0 && (
+                    <span className="absolute -right-1 -top-1 flex h-4 min-w-4 items-center justify-center rounded-full bg-rose-600 px-1 text-[9px] font-semibold text-white">
+                        {unread > 9 ? '9+' : unread}
+                    </span>
+                )}
+            </button>
+
+            {open && (
+                <div className="absolute right-0 top-10 z-50 w-80 max-w-[calc(100vw-2.5rem)] overflow-hidden rounded-xl border border-neutral-200 bg-white shadow-lg">
+                    <div className="flex items-center justify-between border-b border-neutral-100 px-4 py-3">
+                        <p className="text-sm font-semibold text-neutral-900">
+                            Notifications
+                            {unread > 0 && <span className="ml-2 text-xs font-normal text-neutral-400">{unread} new</span>}
+                        </p>
+                        {unread > 0 && (
+                            <button onClick={markAll} className="flex items-center gap-1 text-xs font-medium text-[#862846] hover:underline">
+                                <CheckCheck className="h-3.5 w-3.5" /> Mark all read
+                            </button>
+                        )}
+                    </div>
+
+                    <div className="max-h-96 overflow-y-auto">
+                        {notices.length === 0 && <p className="px-4 py-8 text-center text-sm text-neutral-400">You are all caught up.</p>}
+                        {notices.map((n) => {
+                            const Icon = n.icon;
+                            const isRead = read.includes(n.id);
+                            return (
+                                <button
+                                    key={n.id}
+                                    onClick={() => openItem(n)}
+                                    className={`flex w-full items-start gap-3 border-b border-neutral-50 px-4 py-3 text-left hover:bg-neutral-50 ${
+                                        isRead ? '' : 'bg-rose-50/40'
+                                    }`}
+                                >
+                                    <span className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg ${n.tone}`}>
+                                        <Icon className="h-4 w-4" />
+                                    </span>
+                                    <span className="min-w-0 flex-1">
+                                        <span className={`block text-sm ${isRead ? 'text-neutral-600' : 'font-medium text-neutral-900'}`}>{n.title}</span>
+                                        <span className="line-clamp-2 block text-xs text-neutral-500">{n.body}</span>
+                                        <span className="mt-0.5 block text-[11px] text-neutral-400">{n.time}</span>
+                                    </span>
+                                    {!isRead && <span className="mt-2 h-2 w-2 shrink-0 rounded-full bg-[#862846]" />}
+                                </button>
+                            );
+                        })}
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
+function AccountMenu({ fullName }: { fullName: string }) {
+    const [open, setOpen] = useState(false);
+    const ref = useRef<HTMLDivElement>(null);
+    const close = useCallback(() => setOpen(false), []);
+    useClickOutside(ref, close, open);
+
+    const item = 'flex w-full items-center gap-2.5 rounded-lg px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100';
+
+    return (
+        <div ref={ref} className="relative">
+            <button
+                onClick={() => setOpen((o) => !o)}
+                aria-label="Account menu"
+                className="flex h-8 w-8 items-center justify-center rounded-full bg-[#862846] text-xs font-semibold text-white"
+            >
+                {fullName.charAt(0).toUpperCase()}
+            </button>
+
+            {open && (
+                <div className="absolute right-0 top-10 z-50 w-52 rounded-xl border border-neutral-200 bg-white p-1 shadow-lg">
+                    <div className="px-3 py-2">
+                        <p className="truncate text-sm font-semibold text-neutral-900">{fullName}</p>
+                        <p className="text-xs text-neutral-400">Tenant</p>
+                    </div>
+                    <div className="border-t border-neutral-100 py-1">
+                        <Link href="/settings/profile" onClick={close} className={item}>
+                            <Settings className="h-4 w-4 text-neutral-400" /> Account settings
+                        </Link>
+                        <Link href="/settings/password" onClick={close} className={item}>
+                            <KeyRound className="h-4 w-4 text-neutral-400" /> Change password
+                        </Link>
+                    </div>
+                    <div className="border-t border-neutral-100 pt-1">
+                        <button onClick={() => router.post('/logout')} className={`${item} text-rose-600 hover:bg-rose-50`}>
+                            <LogOut className="h-4 w-4" /> Log out
+                        </button>
+                    </div>
+                </div>
+            )}
+        </div>
+    );
+}
+
 export default function Dashboard({ room = null, rent = null, payment = null, address = null, announcements = [], status = null }: Props) {
     const { auth } = usePage<Shared>().props;
     const fullName = auth?.user?.full_name ?? 'Tenant';
     const firstName = fullName.split(' ')[0];
 
-    const [menu, setMenu] = useState(false);
     const [modal, setModal] = useState<'upload' | 'view' | 'receipt' | 'sign' | null>(null);
     const [showAll, setShowAll] = useState(false);
 
@@ -118,6 +307,96 @@ export default function Dashboard({ room = null, rent = null, payment = null, ad
 
     const shown = showAll ? announcements : announcements.slice(0, 3);
 
+    // Notifications are built from what the tenant already sees: rent status and announcements.
+    const notices: Notice[] = [];
+    if (payment) {
+        const amt = `₱${Number(payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
+        const forMonth = new Date(payment.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+        const when = fmtShort(payment.payment_date ?? payment.due_date);
+
+        if (payment.status === 'paid') {
+            notices.push({
+                id: `payment-${payment.payment_id}-paid`,
+                icon: CheckCircle2,
+                tone: 'bg-emerald-50 text-emerald-600',
+                title: 'Payment confirmed',
+                body: `Your rent of ${amt} for ${forMonth} is marked as paid.`,
+                time: when,
+                action: 'receipt',
+            });
+            if (!payment.tenant_signature) {
+                notices.push({
+                    id: `payment-${payment.payment_id}-sign`,
+                    icon: PenLine,
+                    tone: 'bg-amber-50 text-amber-600',
+                    title: 'Sign your receipt',
+                    body: 'Your signature is still missing from the official receipt.',
+                    time: when,
+                    action: 'sign',
+                });
+            }
+        } else if (payment.status === 'rejected') {
+            notices.push({
+                id: `payment-${payment.payment_id}-rejected`,
+                icon: AlertTriangle,
+                tone: 'bg-rose-50 text-rose-600',
+                title: 'Payment proof rejected',
+                body: payment.rejection_reason ? `${payment.rejection_reason}. Please upload a clear photo again.` : 'Please upload a clear photo again.',
+                time: fmtShort(payment.due_date),
+                action: 'upload',
+            });
+        } else if (payment.status === 'overdue') {
+            notices.push({
+                id: `payment-${payment.payment_id}-overdue`,
+                icon: AlertTriangle,
+                tone: 'bg-rose-50 text-rose-600',
+                title: 'Your rent is overdue',
+                body: `${amt} was due ${fmtShort(payment.due_date)}. Upload your proof of payment.`,
+                time: fmtShort(payment.due_date),
+                action: 'upload',
+            });
+        } else if (payment.proof_image_url) {
+            notices.push({
+                id: `payment-${payment.payment_id}-review`,
+                icon: Clock,
+                tone: 'bg-sky-50 text-sky-600',
+                title: 'Proof under review',
+                body: 'The admin is checking your proof of payment.',
+                time: fmtShort(payment.due_date),
+                action: 'view',
+            });
+        } else {
+            notices.push({
+                id: `payment-${payment.payment_id}-due`,
+                icon: Clock,
+                tone: 'bg-amber-50 text-amber-600',
+                title: 'Rent due',
+                body: `${amt} is due ${fmtShort(payment.due_date)}.`,
+                time: fmtShort(payment.due_date),
+                action: 'upload',
+            });
+        }
+    }
+    announcements.slice(0, 10).forEach((a) =>
+        notices.push({
+            id: `announcement-${a.id}`,
+            icon: Megaphone,
+            tone: 'bg-rose-50 text-rose-500',
+            title: a.title,
+            body: a.body,
+            time: a.date,
+            action: 'announcements',
+        }),
+    );
+
+    const handleAction = (action: NoticeAction) => {
+        if (action === 'announcements') {
+            document.getElementById('announcements')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else {
+            setModal(action);
+        }
+    };
+
     return (
         <div className="min-h-screen bg-neutral-50">
             <Head title="Dashboard" />
@@ -134,29 +413,9 @@ export default function Dashboard({ room = null, rent = null, payment = null, ad
                             <p className="text-[10px] text-neutral-500">Tenant Dashboard</p>
                         </div>
                     </div>
-                    <div className="relative flex items-center gap-2">
-                        <span className="relative flex h-8 w-8 items-center justify-center rounded-full bg-white text-neutral-500">
-                            <Bell className="h-4 w-4" />
-                            {announcements.length > 0 && <span className="absolute right-1.5 top-1.5 h-1.5 w-1.5 rounded-full bg-rose-500" />}
-                        </span>
-                        <button
-                            onClick={() => setMenu(!menu)}
-                            aria-label="Account menu"
-                            className="flex h-8 w-8 items-center justify-center rounded-full bg-[#862846] text-xs font-semibold text-white"
-                        >
-                            {firstName.charAt(0).toUpperCase()}
-                        </button>
-                        {menu && (
-                            <div className="absolute right-0 top-10 w-44 rounded-xl border border-neutral-200 bg-white p-1 shadow-lg">
-                                <p className="truncate px-3 py-2 text-xs text-neutral-500">{fullName}</p>
-                                <button
-                                    onClick={() => router.post('/logout')}
-                                    className="flex w-full items-center gap-2 rounded-lg px-3 py-2 text-sm text-neutral-700 hover:bg-neutral-100"
-                                >
-                                    <LogOut className="h-4 w-4" /> Log out
-                                </button>
-                            </div>
-                        )}
+                    <div className="flex items-center gap-2">
+                        <NotificationMenu notices={notices} onAction={handleAction} />
+                        <AccountMenu fullName={fullName} />
                     </div>
                 </div>
             </header>
@@ -302,7 +561,10 @@ export default function Dashboard({ room = null, rent = null, payment = null, ad
                 </div>
 
                 {/* Announcements */}
-                <section className="mt-6 lg:col-span-2 lg:mt-0 lg:self-start lg:rounded-2xl lg:border lg:border-neutral-200 lg:bg-white lg:p-5">
+                <section
+                    id="announcements"
+                    className="mt-6 scroll-mt-20 lg:col-span-2 lg:mt-0 lg:self-start lg:rounded-2xl lg:border lg:border-neutral-200 lg:bg-white lg:p-5"
+                >
                     <div className="flex items-center justify-between">
                         <h2 className="flex items-center gap-1.5 text-base font-semibold text-neutral-900">
                             Announcements <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
