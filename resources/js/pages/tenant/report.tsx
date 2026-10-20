@@ -1,0 +1,446 @@
+import { Head, Link, useForm } from '@inertiajs/react';
+import {
+    ArrowLeft,
+    ArrowRight,
+    Armchair,
+    Building2,
+    Camera,
+    CheckCircle2,
+    Droplet,
+    DoorOpen,
+    Image as ImageIcon,
+    Lightbulb,
+    LoaderCircle,
+    ShieldCheck,
+    Sparkles,
+    Zap,
+} from 'lucide-react';
+import { FormEventHandler, useEffect, useRef, useState } from 'react';
+
+interface Submitted {
+    room: string;
+    category: string;
+    ticket: string;
+    status: string;
+}
+
+interface Props {
+    room: string | null;
+    categories: string[];
+    submitted: Submitted | null;
+}
+
+const categoryIcon: Record<string, typeof Droplet> = {
+    Plumbing: Droplet,
+    Electrical: Zap,
+    Furniture: Armchair,
+    Cleaning: Sparkles,
+};
+
+const MAX_DESC = 300;
+
+export default function ReportIssue({ room, categories, submitted }: Props) {
+    const [step, setStep] = useState(1);
+    const [preview, setPreview] = useState<string | null>(null);
+    const [localError, setLocalError] = useState('');
+    const cameraRef = useRef<HTMLInputElement>(null);
+    const galleryRef = useRef<HTMLInputElement>(null);
+
+    const { data, setData, post, processing, errors, reset } = useForm({
+        photo: null as File | null,
+        category: '',
+        description: '',
+    });
+
+    useEffect(() => {
+        return () => {
+            if (preview) URL.revokeObjectURL(preview);
+        };
+    }, [preview]);
+
+    const pickFile = (file: File | undefined) => {
+        if (!file) return;
+        if (file.size > 10 * 1024 * 1024) {
+            setLocalError('Photo must be 10MB or smaller.');
+            return;
+        }
+        setLocalError('');
+        setData('photo', file);
+        setPreview(URL.createObjectURL(file));
+    };
+
+    const goDetails = () => {
+        if (!data.photo) return setLocalError('Please add a photo to continue.');
+        setLocalError('');
+        setStep(2);
+    };
+
+    const submit: FormEventHandler = (e) => {
+        e.preventDefault();
+        if (!data.category) return setLocalError('Please choose a category.');
+        setLocalError('');
+        post('/tenant/report', {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => {
+                reset();
+                setPreview(null);
+                setStep(1);
+            },
+        });
+    };
+
+    const done = !!submitted;
+    const currentStep = done ? 3 : step;
+    const serverError = errors.photo || errors.category || errors.description;
+    const sizeMb = data.photo ? (data.photo.size / (1024 * 1024)).toFixed(1) : '0';
+
+    const fileInputs = (
+        <>
+            <input
+                ref={cameraRef}
+                type="file"
+                accept="image/*"
+                capture="environment"
+                className="hidden"
+                onChange={(e) => pickFile(e.target.files?.[0])}
+            />
+            <input
+                ref={galleryRef}
+                type="file"
+                accept="image/jpeg,image/png"
+                className="hidden"
+                onChange={(e) => pickFile(e.target.files?.[0])}
+            />
+        </>
+    );
+
+    return (
+        <div className="min-h-screen bg-white md:bg-neutral-50 flex md:items-center md:justify-center md:p-6">
+            <Head title="Report an Issue | DormEase" />
+
+            <div className="w-full md:max-w-4xl md:grid md:grid-cols-2 md:rounded-2xl md:overflow-hidden md:shadow-[0_8px_25px_rgba(0,0,0,0.12)] flex justify-center md:block">
+                {/* Desktop side panel */}
+                <div
+                    className="hidden md:flex flex-col justify-between p-10 text-white"
+                    style={{ background: 'linear-gradient(160deg, #2b0a12 0%, #5c1327 55%, #8a1c3b 100%)' }}
+                >
+                    <div>
+                        <div className="flex items-center gap-2 mb-10">
+                            <div className="w-9 h-9 rounded-lg bg-white/10 flex items-center justify-center">
+                                <Building2 className="w-5 h-5 text-rose-300" />
+                            </div>
+                            <span className="font-semibold text-lg">DormEase</span>
+                        </div>
+                        <p className="text-sm text-white/50 mb-3">Resident Portal</p>
+                        <h2 className="text-3xl font-semibold leading-snug mb-8">Report a maintenance issue in three quick steps.</h2>
+
+                        <ol className="space-y-4">
+                            {['Photo', 'Details', 'Submitted'].map((label, i) => {
+                                const n = i + 1;
+                                const finished = currentStep > n || (done && n === 3);
+                                const active = !finished && currentStep === n;
+                                return (
+                                    <li key={label} className="flex items-center gap-3 text-sm">
+                                        <span
+                                            className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-semibold ${
+                                                finished || active ? 'bg-white text-[#862846]' : 'bg-white/10 text-white/60'
+                                            }`}
+                                        >
+                                            {finished ? '✓' : n}
+                                        </span>
+                                        <span className={active ? 'text-white font-medium' : 'text-white/60'}>{label}</span>
+                                    </li>
+                                );
+                            })}
+                        </ol>
+                    </div>
+                    <div className="rounded-xl bg-rose-500/10 border border-rose-500/20 p-4 text-sm">
+                        <p className="font-medium mb-1 text-rose-200">{room ? `Room ${room}` : 'No room assigned'}</p>
+                        <p className="text-white/60 leading-relaxed">Our maintenance team will review your report and assign someone.</p>
+                    </div>
+                </div>
+
+                {/* Content */}
+                <div className="w-full max-w-md md:max-w-none bg-white flex flex-col md:justify-center md:px-12 md:py-10 min-h-screen md:min-h-0">
+                    <div className="px-5 md:px-0 pt-5 md:pt-0 flex items-center justify-between">
+                        {step === 2 && !done ? (
+                            <button type="button" onClick={() => setStep(1)} className="flex items-center gap-2 text-sm text-gray-800">
+                                <ArrowLeft className="w-4 h-4" /> Report an Issue
+                            </button>
+                        ) : (
+                            <Link href="/tenant/dashboard" className="flex items-center gap-2 text-sm text-gray-800">
+                                <ArrowLeft className="w-4 h-4" /> Report an Issue
+                            </Link>
+                        )}
+                        <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-[#9d234d]">
+                            STEP {currentStep} OF 3
+                        </span>
+                    </div>
+
+                    <div className="px-5 md:px-0 mt-3">
+                        <div className="h-1 rounded-full bg-neutral-200 overflow-hidden">
+                            <div className="h-full bg-[#862846] transition-all" style={{ width: `${(currentStep / 3) * 100}%` }} />
+                        </div>
+                    </div>
+
+                    <div className="px-5 md:px-0 mt-4 flex-1 flex flex-col pb-6">
+                        {/* STEP 3: success */}
+                        {done && submitted && (
+                            <div className="flex-1 flex flex-col">
+                                <div className="flex flex-col items-center text-center pt-4">
+                                    <div className="w-20 h-20 rounded-full bg-emerald-50 flex items-center justify-center">
+                                        <div className="w-12 h-12 rounded-full bg-emerald-500 text-white flex items-center justify-center">
+                                            <CheckCircle2 className="w-7 h-7" />
+                                        </div>
+                                    </div>
+                                    <h1 className="mt-4 text-xl font-semibold text-gray-900">Report submitted!</h1>
+                                    <p className="mt-1 text-sm text-gray-500">Your maintenance request has been recorded.</p>
+                                </div>
+
+                                <div className="mt-6 rounded-2xl border border-neutral-200 p-4 space-y-4 text-sm">
+                                    <div className="flex justify-between">
+                                        <span className="text-gray-500">Room</span>
+                                        <span className="font-semibold text-gray-900">Room {submitted.room}</span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                        <span className="text-gray-500">Category</span>
+                                        <span className="font-medium text-[#9d234d]">{submitted.category}</span>
+                                    </div>
+                                    <div className="flex justify-between">
+                                        <span className="text-gray-500">Ticket Number</span>
+                                        <span className="font-semibold text-[#9d234d]">{submitted.ticket}</span>
+                                    </div>
+                                    <div className="flex justify-between items-center">
+                                        <span className="text-gray-500">Status</span>
+                                        <span className="text-[11px] px-2.5 py-1 rounded-full bg-amber-50 text-amber-600">● {submitted.status}</span>
+                                    </div>
+                                    <div className="flex items-start gap-2 rounded-lg bg-neutral-100 p-3 text-xs text-gray-600">
+                                        <ShieldCheck className="w-4 h-4 text-[#9d234d] shrink-0" />
+                                        Your dorm admin will review this and update you on the progress.
+                                    </div>
+                                </div>
+
+                                <div className="mt-auto pt-6">
+                                    <Link
+                                        href="/tenant/dashboard"
+                                        className="w-full h-[48px] rounded-xl bg-[#862846] hover:bg-[#6f1f3a] text-white text-sm font-semibold flex items-center justify-center gap-2"
+                                    >
+                                        Back to Dashboard <ArrowRight className="w-4 h-4" />
+                                    </Link>
+                                </div>
+                            </div>
+                        )}
+
+                        {/* STEPS 1 & 2 */}
+                        {!done && (
+                            <>
+                                <div
+                                    className="rounded-2xl px-4 py-3.5 text-white flex items-center gap-3"
+                                    style={{ background: 'linear-gradient(90deg, #862846 0%, #5a1029 100%)' }}
+                                >
+                                    <span className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center">
+                                        <DoorOpen className="w-4 h-4" />
+                                    </span>
+                                    <div>
+                                        <p className="text-[9px] tracking-wide uppercase text-white/60">Residence context</p>
+                                        <p className="text-sm font-semibold">
+                                            {room ? `Reporting issue for Room ${room}` : 'No room assigned yet'}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                {!room ? (
+                                    <p className="mt-6 text-sm text-gray-500">
+                                        You are not assigned to a room yet. Please contact the front desk.
+                                    </p>
+                                ) : (
+                                    <form onSubmit={submit} className="flex-1 flex flex-col">
+                                        {step === 1 && (
+                                            <div className="flex-1">
+                                                <h1 className="mt-6 text-[22px] font-semibold text-gray-900">Add Photo of the Issue</h1>
+                                                <p className="mt-1 text-sm text-gray-500">
+                                                    Please upload or capture a clear photo of the maintenance concern so our team can
+                                                    evaluate it quickly.
+                                                </p>
+
+                                                <div className="mt-5 rounded-2xl border border-neutral-200 bg-white p-6 text-center shadow-sm">
+                                                    {preview ? (
+                                                        <div>
+                                                            <img src={preview} alt="Issue preview" className="mx-auto max-h-64 rounded-xl object-contain" />
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => galleryRef.current?.click()}
+                                                                className="mt-3 text-xs font-medium text-[#9d234d] hover:underline"
+                                                            >
+                                                                Replace photo
+                                                            </button>
+                                                        </div>
+                                                    ) : (
+                                                        <>
+                                                            <button
+                                                                type="button"
+                                                                onClick={() => galleryRef.current?.click()}
+                                                                className="mx-auto w-14 h-14 rounded-full bg-rose-100 text-[#9d234d] flex items-center justify-center"
+                                                                aria-label="Choose photo"
+                                                            >
+                                                                <Camera className="w-6 h-6" />
+                                                            </button>
+                                                            <p className="mt-3 text-sm font-semibold text-gray-900">
+                                                                Tap to take a photo or choose from gallery
+                                                            </p>
+                                                            <p className="text-xs text-gray-400 mt-1">JPG, PNG supported (up to 10MB)</p>
+                                                            <div className="mt-3 flex justify-center gap-2">
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => cameraRef.current?.click()}
+                                                                    className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-md bg-neutral-100 text-gray-600"
+                                                                >
+                                                                    <Camera className="w-3 h-3" /> Camera
+                                                                </button>
+                                                                <button
+                                                                    type="button"
+                                                                    onClick={() => galleryRef.current?.click()}
+                                                                    className="flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-md bg-neutral-100 text-gray-600"
+                                                                >
+                                                                    <ImageIcon className="w-3 h-3" /> Gallery
+                                                                </button>
+                                                            </div>
+                                                        </>
+                                                    )}
+                                                    {fileInputs}
+                                                </div>
+
+                                                <div className="mt-4 flex gap-2 rounded-xl bg-neutral-100 p-3 text-xs text-gray-600">
+                                                    <Lightbulb className="w-4 h-4 text-[#9d234d] shrink-0" />
+                                                    <div>
+                                                        <p className="font-semibold text-gray-800">Helpful Tip</p>
+                                                        Include sufficient lighting and capture both the problem area and its immediate
+                                                        surroundings for accurate repairs.
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        )}
+
+                                        {step === 2 && (
+                                            <div className="flex-1">
+                                                {/* Photo attached */}
+                                                <div className="mt-5 flex items-center gap-3">
+                                                    <div className="w-14 h-14 rounded-xl bg-neutral-100 overflow-hidden shrink-0">
+                                                        {preview && <img src={preview} alt="" className="w-full h-full object-cover" />}
+                                                    </div>
+                                                    <div className="flex-1 min-w-0">
+                                                        <p className="flex items-center gap-1 text-sm font-semibold text-gray-900">
+                                                            <CheckCircle2 className="w-3.5 h-3.5 text-[#9d234d]" /> Photo attached
+                                                        </p>
+                                                        <p className="text-xs text-gray-400 truncate">
+                                                            {data.photo?.name} · {sizeMb} MB
+                                                        </p>
+                                                        <button
+                                                            type="button"
+                                                            onClick={() => galleryRef.current?.click()}
+                                                            className="text-xs font-medium text-[#9d234d] hover:underline"
+                                                        >
+                                                            Change
+                                                        </button>
+                                                    </div>
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => cameraRef.current?.click()}
+                                                        className="w-9 h-9 rounded-full bg-neutral-100 flex items-center justify-center text-gray-600"
+                                                        aria-label="Retake photo"
+                                                    >
+                                                        <Camera className="w-4 h-4" />
+                                                    </button>
+                                                    {fileInputs}
+                                                </div>
+
+                                                <hr className="my-5 border-neutral-200" />
+
+                                                <p className="flex items-center gap-1.5 text-sm font-semibold text-gray-800">
+                                                    <Sparkles className="w-4 h-4 text-[#9d234d]" /> What does this look like?
+                                                </p>
+                                                <div className="mt-3 grid grid-cols-2 gap-2">
+                                                    {categories.map((c) => {
+                                                        const Icon = categoryIcon[c] ?? Sparkles;
+                                                        const selected = data.category === c;
+                                                        return (
+                                                            <button
+                                                                key={c}
+                                                                type="button"
+                                                                onClick={() => setData('category', c)}
+                                                                className={`flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium ${
+                                                                    selected ? 'bg-[#862846] text-white' : 'bg-neutral-100 text-gray-600'
+                                                                }`}
+                                                            >
+                                                                <Icon className="w-4 h-4" /> {c}
+                                                                {selected && <CheckCircle2 className="w-3.5 h-3.5" />}
+                                                            </button>
+                                                        );
+                                                    })}
+                                                </div>
+
+                                                <div className="mt-5 flex items-center justify-between">
+                                                    <label htmlFor="desc" className="text-sm font-semibold text-gray-800">
+                                                        Description (Optional)
+                                                    </label>
+                                                    <span className="text-[11px] text-gray-400">Room {room}</span>
+                                                </div>
+                                                <textarea
+                                                    id="desc"
+                                                    value={data.description}
+                                                    onChange={(e) => setData('description', e.target.value.slice(0, MAX_DESC))}
+                                                    rows={4}
+                                                    placeholder="e.g. The bathroom faucet is continuously dripping and won't turn off tightly."
+                                                    className="mt-2 w-full rounded-xl bg-neutral-100 border border-transparent px-4 py-3 text-sm focus:bg-white focus:outline-none focus:border-[#9d234d]"
+                                                />
+                                                <p className="text-right text-[11px] text-gray-400">
+                                                    {data.description.length} / {MAX_DESC}
+                                                </p>
+                                            </div>
+                                        )}
+
+                                        {(localError || serverError) && <p className="mt-4 text-sm text-red-500">{localError || serverError}</p>}
+
+                                        <div className="mt-6">
+                                            {step === 1 ? (
+                                                <>
+                                                    <button
+                                                        type="button"
+                                                        onClick={goDetails}
+                                                        className="w-full h-[48px] rounded-xl bg-[#862846] hover:bg-[#6f1f3a] text-white text-sm font-semibold flex items-center justify-center gap-2"
+                                                    >
+                                                        Continue to Details <ArrowRight className="w-4 h-4" />
+                                                    </button>
+                                                    <p className="mt-3 text-center text-xs text-gray-400">Upload a photo to continue</p>
+                                                </>
+                                            ) : (
+                                                <button
+                                                    type="submit"
+                                                    disabled={processing}
+                                                    className="w-full h-[48px] rounded-xl bg-[#862846] hover:bg-[#6f1f3a] text-white text-sm font-semibold flex items-center justify-center gap-2 disabled:opacity-60"
+                                                >
+                                                    {processing ? (
+                                                        <>
+                                                            <LoaderCircle className="w-4 h-4 animate-spin" /> Submitting...
+                                                        </>
+                                                    ) : (
+                                                        <>
+                                                            Submit Report <ArrowRight className="w-4 h-4" />
+                                                        </>
+                                                    )}
+                                                </button>
+                                            )}
+                                        </div>
+                                    </form>
+                                )}
+                            </>
+                        )}
+
+                        <p className="mt-6 text-center text-[11px] text-gray-400">A simpler, smarter way to run a dormitory</p>
+                    </div>
+                </div>
+            </div>
+        </div>
+    );
+}

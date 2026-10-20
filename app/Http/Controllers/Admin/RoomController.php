@@ -11,31 +11,33 @@ use Inertia\Response;
 
 class RoomController extends Controller
 {
-    public function index(Request $request): Response
-    {
-        $rooms = Room::query()
-            ->withCount(['tenants' => fn ($q) => $q->where('status', 'active')])
-            ->with(['tenants' => fn ($q) => $q->where('status', 'active')->with('user:user_id,full_name')])
-            ->when($request->search, fn ($q, $search) => $q->where('room_number', 'like', "%{$search}%"))
-            ->when($request->status && $request->status !== 'all', fn ($q) => $q->where('status', $request->status))
-            ->orderBy('room_number')
-            ->paginate(6)
-            ->withQueryString();
+   public function index(Request $request): Response
+{
+    $rooms = Room::query()
+        ->withCount(['tenants' => fn ($q) => $q->where('status', 'active')])
+        ->with(['tenants' => fn ($q) => $q->where('status', 'active')->with('user:user_id,full_name')])
+        ->when($request->search, fn ($q, $search) => $q->where('room_number', 'like', "%{$search}%"))
+        ->when($request->status && $request->status !== 'all', fn ($q) => $q->where('status', $request->status))
+        ->orderBy('room_number')
+        ->paginate(6)
+        ->withQueryString();
 
-        return Inertia::render('admin/rooms/index', [
-            'rooms' => $rooms,
-            'filters' => $request->only('search', 'status'),
-            'summary' => [
-                'occupancy_rate' => Room::count() > 0
-                    ? round((Room::where('status', 'occupied')->count() / Room::count()) * 100, 1)
-                    : 0,
-                'occupied' => Room::where('status', 'occupied')->count(),
-                'total' => Room::count(),
-                'avg_rate' => (int) Room::avg('monthly_rate'),
-                'maintenance_count' => Room::where('status', 'maintenance')->count(),
-            ],
-        ]);
-    }
+    return Inertia::render('admin/rooms/index', [
+        'rooms' => $rooms,
+        'filters' => $request->only('search', 'status'),
+        'summary' => [
+            'occupancy_rate' => Room::count() > 0
+                ? round((Room::where('status', 'occupied')->count() / Room::count()) * 100, 1)
+                : 0,
+            'occupied' => Room::where('status', 'occupied')->count(),
+            'total' => Room::count(),
+            'avg_rate' => (int) Room::avg('monthly_rate'),
+            'maintenance_count' => Room::where('status', 'maintenance')->count(),
+        ],
+        'base_url' => rtrim(config('app.url'), '/'),
+    ]);
+}
+    
 
     public function create(): Response
     {

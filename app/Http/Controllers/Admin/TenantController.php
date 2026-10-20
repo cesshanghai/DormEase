@@ -75,16 +75,7 @@ class TenantController extends Controller
 
     public function store(Request $request): RedirectResponse
     {
-        $data = $request->validate([
-            'full_name' => 'required|string|max:150',
-            'username' => 'required|string|max:100|unique:users,username',
-            'contact_number' => 'required|string|max:20|unique:users,contact_number',
-            'room_id' => 'required|exists:rooms,room_id',
-            'bed_number' => 'nullable|string|max:50',
-            'emergency_contact' => 'nullable|string|max:255',
-            'status' => 'required|in:active,pending,inactive',
-            'move_in_date' => 'nullable|date',
-        ]);
+        $data = $request->validate($this->rules());
 
         $this->ensureRoomHasFreeBed((int) $data['room_id'], $data['status']);
 
@@ -102,14 +93,12 @@ class TenantController extends Controller
             // New tenants must set their own password on first login
             $user->forceFill(['must_change_password' => true])->save();
 
-            TenantProfile::create([
-                'user_id' => $user->user_id,
-                'room_id' => $data['room_id'],
-                'bed_number' => $data['bed_number'] ?? null,
-                'emergency_contact' => $data['emergency_contact'] ?? null,
-                'move_in_date' => $data['move_in_date'] ?? now()->toDateString(),
-                'status' => $data['status'],
-            ]);
+            TenantProfile::create(
+                $this->profileData($data) + [
+                    'user_id' => $user->user_id,
+                    'move_in_date' => $data['move_in_date'] ?? now()->toDateString(),
+                ]
+            );
         });
 
         $this->syncRoomStatus((int) $data['room_id']);
@@ -125,16 +114,7 @@ class TenantController extends Controller
 
     public function update(Request $request, TenantProfile $tenant): RedirectResponse
     {
-        $data = $request->validate([
-            'full_name' => 'required|string|max:150',
-            'username' => ['required', 'string', 'max:100', Rule::unique('users', 'username')->ignore($tenant->user_id, 'user_id')],
-            'contact_number' => ['required', 'string', 'max:20', Rule::unique('users', 'contact_number')->ignore($tenant->user_id, 'user_id')],
-            'room_id' => 'required|exists:rooms,room_id',
-            'bed_number' => 'nullable|string|max:50',
-            'emergency_contact' => 'nullable|string|max:255',
-            'status' => 'required|in:active,pending,inactive',
-            'move_in_date' => 'nullable|date',
-        ]);
+        $data = $request->validate($this->rules($tenant));
 
         $this->ensureRoomHasFreeBed((int) $data['room_id'], $data['status'], $tenant->tenant_id);
 
@@ -147,13 +127,11 @@ class TenantController extends Controller
                 'contact_number' => $data['contact_number'],
             ]);
 
-            $tenant->update([
-                'room_id' => $data['room_id'],
-                'bed_number' => $data['bed_number'] ?? null,
-                'emergency_contact' => $data['emergency_contact'] ?? null,
-                'move_in_date' => $data['move_in_date'] ?? $tenant->move_in_date,
-                'status' => $data['status'],
-            ]);
+            $tenant->update(
+                $this->profileData($data) + [
+                    'move_in_date' => $data['move_in_date'] ?? $tenant->move_in_date,
+                ]
+            );
         });
 
         $this->syncRoomStatus($oldRoomId);
@@ -190,6 +168,66 @@ class TenantController extends Controller
                 'username' => $tenant->user->username,
                 'password' => $tempPassword,
             ]);
+    }
+
+    /**
+     * Validation rules shared by store() and update().
+     * Pass the tenant when editing so unique rules ignore their own record.
+     */
+    private function rules(?TenantProfile $tenant = null): array
+    {
+        $username = Rule::unique('users', 'username');
+        $contact = Rule::unique('users', 'contact_number');
+
+        if ($tenant) {
+            $username->ignore($tenant->user_id, 'user_id');
+            $contact->ignore($tenant->user_id, 'user_id');
+        }
+
+        return [
+            'full_name' => ['required', 'string', 'max:150'],
+            'username' => ['required', 'string', 'max:100', $username],
+            'contact_number' => ['required', 'string', 'max:20', 'regex:/^[0-9+\s-]+$/', $contact],
+            'room_id' => ['required', 'exists:rooms,room_id'],
+            'bed_number' => ['nullable', 'string', 'max:50'],
+            'address' => ['nullable', 'string', 'max:255'],
+            'emergency_contact_name' => ['nullable', 'string', 'max:150'],
+            'emergency_contact_relationship' => ['nullable', 'string', 'max:100'],
+            'emergency_contact_number' => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\s-]+$/'],
+            'status' => ['required', 'in:active,pending,inactive'],
+            'move_in_date' => ['nullable', 'date'],
+        ];
+    }
+
+    /**
+     * The tenant_profiles columns, built from validated input.
+     * Also keeps the old single "emergency_contact" text in sync so the page
+     * never falls back to stale legacy text after someone clears the new fields.
+     */
+    private function profileData(array $data): array
+    {
+        $name = $data['emergency_contact_name'] ?? null;
+        $relationship = $data['emergency_contact_relationship'] ?? null;
+        $number = $data['emergency_contact_number'] ?? null;
+
+        $legacy = null;
+        if ($name || $number) {
+            $legacy = trim(($name ?? '') . ($relationship ? " ({$relationship})" : ''));
+            if ($number) {
+                $legacy = $legacy !== '' ? "{$legacy} - {$number}" : $number;
+            }
+        }
+
+        return [
+            'room_id' => $data['room_id'],
+            'bed_number' => $data['bed_number'] ?? null,
+            'address' => $data['address'] ?? null,
+            'emergency_contact' => $legacy,
+            'emergency_contact_name' => $name,
+            'emergency_contact_relationship' => $relationship,
+            'emergency_contact_number' => $number,
+            'status' => $data['status'],
+        ];
     }
 
     private function ensureRoomHasFreeBed(int $roomId, string $status, ?int $ignoreTenantId = null): void

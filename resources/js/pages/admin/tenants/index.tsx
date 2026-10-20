@@ -10,18 +10,23 @@ import {
     KeyRound,
     Pencil,
     Plus,
+    Printer,
     Search,
     Trash2,
     Users,
     X,
 } from 'lucide-react';
-import { FormEventHandler, useEffect, useState } from 'react';
+import { FormEventHandler, useEffect, useRef, useState } from 'react';
 
 interface Tenant {
     tenant_id: number;
     room_id: number | null;
     bed_number: string | null;
+    address: string | null;
     emergency_contact: string | null;
+    emergency_contact_name: string | null;
+    emergency_contact_relationship: string | null;
+    emergency_contact_number: string | null;
     move_in_date: string | null;
     status: 'active' | 'pending' | 'inactive';
     user: { full_name: string; username: string; contact_number: string | null };
@@ -68,6 +73,41 @@ const statusStyle: Record<string, string> = {
     inactive: 'bg-neutral-100 text-neutral-500',
 };
 
+/* ---------------- Dropdown options ---------------- */
+
+const RELATIONSHIPS = [
+    'Mother',
+    'Father',
+    'Sister',
+    'Brother',
+    'Grandmother',
+    'Grandfather',
+    'Aunt',
+    'Uncle',
+    'Cousin',
+    'Spouse',
+    'Guardian',
+    'Friend',
+    'Other',
+];
+
+interface GeoItem {
+    code: string;
+    name: string;
+    isRegion?: boolean;
+}
+
+// Province / city / barangay lists come from our own Laravel endpoints (which cache the PSGC data).
+const geoCache: Record<string, GeoItem[]> = {};
+const loadGeo = async (url: string): Promise<GeoItem[]> => {
+    if (geoCache[url]) return geoCache[url];
+    const res = await fetch(url, { headers: { Accept: 'application/json' }, credentials: 'same-origin' });
+    if (!res.ok) throw new Error('Could not load address list');
+    const items: GeoItem[] = await res.json();
+    geoCache[url] = items;
+    return items;
+};
+
 const initials = (name: string) =>
     name
         .split(' ')
@@ -87,6 +127,32 @@ const suggestUsername = (name: string) =>
         .slice(0, 2)
         .join('.')
         .replace(/[^a-z0-9.]/g, '');
+
+/**
+ * Reads the separate emergency contact fields. Older tenants only have the
+ * single text "Gloria Cruz (Aunt) - 09175550193", so we split that for them.
+ */
+const parseEmergency = (t: Tenant | null) => {
+    if (!t) return { name: '', relationship: '', number: '' };
+
+    if (t.emergency_contact_name || t.emergency_contact_number) {
+        return {
+            name: t.emergency_contact_name ?? '',
+            relationship: t.emergency_contact_relationship ?? '',
+            number: t.emergency_contact_number ?? '',
+        };
+    }
+
+    const raw = (t.emergency_contact ?? '').trim();
+    if (!raw) return { name: '', relationship: '', number: '' };
+
+    if (/^[+\d][\d\s-]*$/.test(raw)) return { name: '', relationship: '', number: raw };
+
+    const m = raw.match(/^(.*?)(?:\s*\(([^)]*)\))?\s*[-–]\s*([+\d][\d\s-]*)$/);
+    if (m) return { name: m[1].trim(), relationship: (m[2] ?? '').trim(), number: m[3].trim() };
+
+    return { name: raw, relationship: '', number: '' };
+};
 
 export default function TenantsIndex({ tenants, rooms, filters, summary, status, credentials }: Props) {
     const [search, setSearch] = useState(filters.search ?? '');
@@ -124,7 +190,7 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
 
             {/* Hero */}
             <div
-                className="rounded-2xl p-8 text-white mb-6 flex items-center justify-between"
+                className="rounded-2xl p-8 text-white mb-6 flex items-center justify-between print:hidden"
                 style={{ background: 'linear-gradient(120deg, #4a1226 0%, #862846 100%)' }}
             >
                 <div>
@@ -134,18 +200,33 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
                         Manage boarder accounts, room placements, and emergency contacts.
                     </p>
                 </div>
-                <button
-                    onClick={() => setModal({ open: true, tenant: null })}
-                    className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white text-[#7a2440] text-sm font-medium shrink-0"
-                >
-                    <Plus className="w-4 h-4" /> Add Tenant
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                    <button
+                        onClick={() => window.print()}
+                        className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg border border-white/40 text-white text-sm font-medium"
+                    >
+                        <Printer className="w-4 h-4" /> Print
+                    </button>
+                    <button
+                        onClick={() => setModal({ open: true, tenant: null })}
+                        className="flex items-center gap-1.5 px-4 py-2.5 rounded-lg bg-white text-[#7a2440] text-sm font-medium"
+                    >
+                        <Plus className="w-4 h-4" /> Add Tenant
+                    </button>
+                </div>
             </div>
 
-            {status && <div className="mb-4 rounded-lg bg-emerald-50 text-emerald-700 text-sm px-4 py-2.5">{status}</div>}
+            {/* Print-only title */}
+            <div className="hidden print:block mb-4">
+                <h1 className="text-xl font-semibold text-neutral-900">DormEase Tenants List</h1>
+            </div>
+
+            {status && (
+                <div className="mb-4 rounded-lg bg-emerald-50 text-emerald-700 text-sm px-4 py-2.5 print:hidden">{status}</div>
+            )}
 
             {/* Summary */}
-            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6">
+            <div className="grid grid-cols-1 md:grid-cols-4 gap-4 mb-6 print:hidden">
                 <SummaryCard
                     icon={<BedDouble className="w-4 h-4" />}
                     label="Total Capacity"
@@ -173,7 +254,7 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
             </div>
 
             {/* Filters */}
-            <div className="flex flex-wrap items-center gap-3 mb-4">
+            <div className="flex flex-wrap items-center gap-3 mb-4 print:hidden">
                 <div className="relative flex-1 min-w-[220px] max-w-md">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
                     <input
@@ -223,70 +304,87 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
                             <th className="px-5 py-3 font-medium">Full Name</th>
                             <th className="px-5 py-3 font-medium">Room</th>
                             <th className="px-5 py-3 font-medium">Contact Number</th>
+                            <th className="px-5 py-3 font-medium">Address</th>
                             <th className="px-5 py-3 font-medium">Emergency Contact</th>
                             <th className="px-5 py-3 font-medium">Status</th>
-                            <th className="px-5 py-3 font-medium text-right">Actions</th>
+                            <th className="px-5 py-3 font-medium text-right print:hidden">Actions</th>
                         </tr>
                     </thead>
                     <tbody className="divide-y divide-neutral-100">
-                        {tenants.data.map((t) => (
-                            <tr key={t.tenant_id}>
-                                <td className="px-5 py-4">
-                                    <div className="flex items-center gap-3">
-                                        <div className="w-9 h-9 rounded-full bg-rose-100 text-[#862846] flex items-center justify-center text-xs font-semibold">
-                                            {initials(t.user.full_name)}
+                        {tenants.data.map((t) => {
+                            const ec = parseEmergency(t);
+                            return (
+                                <tr key={t.tenant_id}>
+                                    <td className="px-5 py-4">
+                                        <div className="flex items-center gap-3">
+                                            <div className="w-9 h-9 rounded-full bg-rose-100 text-[#862846] flex items-center justify-center text-xs font-semibold">
+                                                {initials(t.user.full_name)}
+                                            </div>
+                                            <div>
+                                                <p className="font-medium text-neutral-900">{t.user.full_name}</p>
+                                                <p className="text-xs text-neutral-400">@{t.user.username}</p>
+                                            </div>
                                         </div>
-                                        <div>
-                                            <p className="font-medium text-neutral-900">{t.user.full_name}</p>
-                                            <p className="text-xs text-neutral-400">@{t.user.username}</p>
+                                    </td>
+                                    <td className="px-5 py-4">
+                                        {t.room ? (
+                                            <span className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700">
+                                                {t.room.room_number}
+                                                {t.bed_number ? ` · Bed ${t.bed_number}` : ''}
+                                            </span>
+                                        ) : (
+                                            <span className="text-neutral-400">Unassigned</span>
+                                        )}
+                                    </td>
+                                    <td className="px-5 py-4 text-neutral-600">{t.user.contact_number ?? '—'}</td>
+                                    <td className="px-5 py-4 text-neutral-600 max-w-[220px]">{t.address ?? '—'}</td>
+                                    <td className="px-5 py-4">
+                                        {ec.name || ec.number ? (
+                                            <div>
+                                                <p className="text-neutral-800">
+                                                    {ec.name || '—'}
+                                                    {ec.relationship ? <span className="text-neutral-400"> ({ec.relationship})</span> : null}
+                                                </p>
+                                                <p className="text-xs text-neutral-500">{ec.number || '—'}</p>
+                                            </div>
+                                        ) : (
+                                            <span className="text-neutral-400">—</span>
+                                        )}
+                                    </td>
+                                    <td className="px-5 py-4">
+                                        <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[t.status]}`}>{t.status}</span>
+                                    </td>
+                                    <td className="px-5 py-4 print:hidden">
+                                        <div className="flex items-center justify-end gap-1.5">
+                                            <button
+                                                title="Reset password"
+                                                onClick={() => resetPassword(t)}
+                                                className="p-1.5 rounded-md hover:bg-amber-50 text-amber-600"
+                                            >
+                                                <KeyRound className="w-4 h-4" />
+                                            </button>
+                                            <button
+                                                title="Edit"
+                                                onClick={() => setModal({ open: true, tenant: t })}
+                                                className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
+                                            >
+                                                <Pencil className="w-4 h-4" />
+                                            </button>
+                                            <button
+                                                title="Delete"
+                                                onClick={() => setDeleting(t)}
+                                                className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
+                                            >
+                                                <Trash2 className="w-4 h-4" />
+                                            </button>
                                         </div>
-                                    </div>
-                                </td>
-                                <td className="px-5 py-4">
-                                    {t.room ? (
-                                        <span className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700">
-                                            {t.room.room_number}
-                                            {t.bed_number ? ` · Bed ${t.bed_number}` : ''}
-                                        </span>
-                                    ) : (
-                                        <span className="text-neutral-400">Unassigned</span>
-                                    )}
-                                </td>
-                                <td className="px-5 py-4 text-neutral-600">{t.user.contact_number ?? '—'}</td>
-                                <td className="px-5 py-4 text-neutral-600">{t.emergency_contact ?? '—'}</td>
-                                <td className="px-5 py-4">
-                                    <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[t.status]}`}>{t.status}</span>
-                                </td>
-                                <td className="px-5 py-4">
-                                    <div className="flex items-center justify-end gap-1.5">
-                                        <button
-                                            title="Reset password"
-                                            onClick={() => resetPassword(t)}
-                                            className="p-1.5 rounded-md hover:bg-amber-50 text-amber-600"
-                                        >
-                                            <KeyRound className="w-4 h-4" />
-                                        </button>
-                                        <button
-                                            title="Edit"
-                                            onClick={() => setModal({ open: true, tenant: t })}
-                                            className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
-                                        >
-                                            <Pencil className="w-4 h-4" />
-                                        </button>
-                                        <button
-                                            title="Delete"
-                                            onClick={() => setDeleting(t)}
-                                            className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
-                                        >
-                                            <Trash2 className="w-4 h-4" />
-                                        </button>
-                                    </div>
-                                </td>
-                            </tr>
-                        ))}
+                                    </td>
+                                </tr>
+                            );
+                        })}
                         {tenants.data.length === 0 && (
                             <tr>
-                                <td colSpan={6} className="px-5 py-10 text-center text-neutral-400">
+                                <td colSpan={7} className="px-5 py-10 text-center text-neutral-400">
                                     No tenants yet. Add a room first, then click "Add Tenant".
                                 </td>
                             </tr>
@@ -298,7 +396,7 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
                     <p className="text-xs text-neutral-400">
                         Showing {tenants.data.length} of {tenants.total} tenants
                     </p>
-                    <div className="flex gap-1">
+                    <div className="flex gap-1 print:hidden">
                         {tenants.links.map((link, i) => (
                             <button
                                 key={i}
@@ -345,9 +443,235 @@ function SummaryCard({ icon, label, value, sub }: { icon: React.ReactNode; label
     );
 }
 
+function AddressPicker({
+    value,
+    onChange,
+    inputClass,
+    labelClass,
+}: {
+    value: string;
+    onChange: (v: string) => void;
+    inputClass: string;
+    labelClass: string;
+}) {
+    const original = useRef(value);
+    const [mode, setMode] = useState<'view' | 'pick' | 'manual'>(value ? 'view' : 'pick');
+    const [provinces, setProvinces] = useState<GeoItem[]>([]);
+    const [cities, setCities] = useState<GeoItem[]>([]);
+    const [barangays, setBarangays] = useState<GeoItem[]>([]);
+    const [noBarangayList, setNoBarangayList] = useState(false);
+    const [loading, setLoading] = useState('');
+    const [failed, setFailed] = useState(false);
+    const [sel, setSel] = useState({ province: '', city: '', barangay: '', street: '' });
+
+    useEffect(() => {
+        if (mode !== 'pick' || provinces.length > 0) return;
+        setLoading('provinces');
+        loadGeo('/admin/psgc/provinces')
+            .then((items) => {
+                setProvinces(items);
+                setFailed(false);
+            })
+            .catch(() => setFailed(true))
+            .finally(() => setLoading(''));
+    }, [mode, provinces.length]);
+
+    const emit = (s: typeof sel, cityList: GeoItem[] = cities) => {
+        const p = provinces.find((x) => x.code === s.province);
+        const c = cityList.find((x) => x.code === s.city);
+        const parts = [s.street.trim(), s.barangay.trim(), c?.name ?? '', p ? (p.isRegion ? 'Metro Manila' : p.name) : ''];
+        onChange(parts.filter(Boolean).join(', '));
+    };
+
+    const update = (patch: Partial<typeof sel>) => {
+        const next = { ...sel, ...patch };
+        setSel(next);
+        emit(next);
+    };
+
+    const pickProvince = async (code: string) => {
+        const next = { province: code, city: '', barangay: '', street: sel.street };
+        setSel(next);
+        setCities([]);
+        setBarangays([]);
+        setNoBarangayList(false);
+        emit(next, []);
+        if (!code) return;
+
+        const p = provinces.find((x) => x.code === code);
+        setLoading('cities');
+        try {
+            setCities(await loadGeo(`/admin/psgc/cities?province=${code}${p?.isRegion ? '&region=1' : ''}`));
+            setFailed(false);
+        } catch {
+            setFailed(true);
+        } finally {
+            setLoading('');
+        }
+    };
+
+    const pickCity = async (code: string) => {
+        const next = { ...sel, city: code, barangay: '' };
+        setSel(next);
+        setBarangays([]);
+        setNoBarangayList(false);
+        emit(next);
+        if (!code) return;
+
+        setLoading('barangays');
+        try {
+            const list = await loadGeo(`/admin/psgc/barangays?city=${code}`);
+            setBarangays(list);
+            setNoBarangayList(list.length === 0);
+            setFailed(false);
+        } catch {
+            setFailed(true);
+            setNoBarangayList(true);
+        } finally {
+            setLoading('');
+        }
+    };
+
+    if (mode === 'view') {
+        return (
+            <div>
+                <label className={labelClass}>Address</label>
+                <div className="flex items-start justify-between gap-3 rounded-lg border border-neutral-300 bg-neutral-50 px-3 py-2 text-sm">
+                    <span className="text-neutral-800">{value}</span>
+                    <button
+                        type="button"
+                        onClick={() => setMode('pick')}
+                        className="shrink-0 text-xs font-medium text-[#862846] hover:underline"
+                    >
+                        Change
+                    </button>
+                </div>
+            </div>
+        );
+    }
+
+    if (mode === 'manual') {
+        return (
+            <div>
+                <label className={labelClass}>Address</label>
+                <input
+                    value={value}
+                    onChange={(e) => onChange(e.target.value)}
+                    placeholder="Purok, Barangay, City, Province"
+                    className={inputClass}
+                />
+                <button
+                    type="button"
+                    onClick={() => {
+                        onChange('');
+                        setMode('pick');
+                    }}
+                    className="mt-1 text-xs text-[#862846] hover:underline"
+                >
+                    Use the dropdowns instead
+                </button>
+            </div>
+        );
+    }
+
+    return (
+        <div className="space-y-3">
+            <div className="flex items-center justify-between">
+                <label className={`${labelClass} mb-0`}>Address</label>
+                <div className="flex gap-3 text-xs">
+                    {original.current && (
+                        <button
+                            type="button"
+                            onClick={() => {
+                                onChange(original.current);
+                                setMode('view');
+                            }}
+                            className="text-neutral-500 hover:underline"
+                        >
+                            Keep current
+                        </button>
+                    )}
+                    <button type="button" onClick={() => setMode('manual')} className="text-[#862846] hover:underline">
+                        Type it instead
+                    </button>
+                </div>
+            </div>
+
+            {failed && (
+                <p className="rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-700">
+                    The address list could not be loaded. Check your connection, or use &quot;Type it instead&quot;.
+                </p>
+            )}
+
+            <div className="grid grid-cols-2 gap-3">
+                <select value={sel.province} onChange={(e) => pickProvince(e.target.value)} className={inputClass}>
+                    <option value="">{loading === 'provinces' ? 'Loading provinces...' : 'Select province'}</option>
+                    {provinces.map((p) => (
+                        <option key={p.code} value={p.code}>
+                            {p.name}
+                        </option>
+                    ))}
+                </select>
+                <select
+                    value={sel.city}
+                    onChange={(e) => pickCity(e.target.value)}
+                    disabled={!sel.province}
+                    className={`${inputClass} disabled:bg-neutral-50 disabled:text-neutral-400`}
+                >
+                    <option value="">{loading === 'cities' ? 'Loading...' : 'City / Municipality'}</option>
+                    {cities.map((c) => (
+                        <option key={c.code} value={c.code}>
+                            {c.name}
+                        </option>
+                    ))}
+                </select>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+                {noBarangayList ? (
+                    <input
+                        value={sel.barangay}
+                        onChange={(e) => update({ barangay: e.target.value })}
+                        placeholder="Barangay (type it)"
+                        className={inputClass}
+                    />
+                ) : (
+                    <select
+                        value={sel.barangay}
+                        onChange={(e) => update({ barangay: e.target.value })}
+                        disabled={!sel.city}
+                        className={`${inputClass} disabled:bg-neutral-50 disabled:text-neutral-400`}
+                    >
+                        <option value="">{loading === 'barangays' ? 'Loading...' : 'Barangay'}</option>
+                        {barangays.map((b) => (
+                            <option key={b.code} value={b.name}>
+                                {b.name}
+                            </option>
+                        ))}
+                    </select>
+                )}
+                <input
+                    value={sel.street}
+                    onChange={(e) => update({ street: e.target.value })}
+                    placeholder="Purok / Street (optional)"
+                    className={inputClass}
+                />
+            </div>
+
+            {value && <p className="text-xs text-neutral-400">Will be saved as: {value}</p>}
+        </div>
+    );
+}
+
 function TenantModal({ tenant, rooms, onClose }: { tenant: Tenant | null; rooms: RoomOption[]; onClose: () => void }) {
     const editing = tenant !== null;
     const [usernameTouched, setUsernameTouched] = useState(editing);
+    const ec = parseEmergency(tenant);
+
+    // Relationship: match saved text to a dropdown option (case-insensitive); keep unknown old values selectable.
+    const relMatch = RELATIONSHIPS.find((r) => r.toLowerCase() === ec.relationship.toLowerCase());
+    const initialRelationship = relMatch ?? ec.relationship;
+    const relationshipOptions = relMatch || !ec.relationship ? RELATIONSHIPS : [ec.relationship, ...RELATIONSHIPS];
 
     const { data, setData, post, put, processing, errors } = useForm({
         full_name: tenant?.user.full_name ?? '',
@@ -355,7 +679,10 @@ function TenantModal({ tenant, rooms, onClose }: { tenant: Tenant | null; rooms:
         contact_number: tenant?.user.contact_number ?? '',
         room_id: tenant?.room_id ? String(tenant.room_id) : '',
         bed_number: tenant?.bed_number ?? '',
-        emergency_contact: tenant?.emergency_contact ?? '',
+        address: tenant?.address ?? '',
+        emergency_contact_name: ec.name,
+        emergency_contact_relationship: initialRelationship,
+        emergency_contact_number: ec.number,
         status: tenant?.status ?? 'active',
         move_in_date: tenant?.move_in_date?.slice(0, 10) ?? '',
     });
@@ -421,6 +748,7 @@ function TenantModal({ tenant, rooms, onClose }: { tenant: Tenant | null; rooms:
                                 value={data.contact_number}
                                 onChange={(e) => setData('contact_number', e.target.value)}
                                 placeholder="09171234567"
+                                inputMode="tel"
                                 className={input}
                             />
                             {err(errors.contact_number)}
@@ -453,14 +781,56 @@ function TenantModal({ tenant, rooms, onClose }: { tenant: Tenant | null; rooms:
                     </div>
 
                     <div>
-                        <label className={label}>Emergency Contact</label>
-                        <input
-                            value={data.emergency_contact}
-                            onChange={(e) => setData('emergency_contact', e.target.value)}
-                            placeholder="Gloria Cruz (Aunt) - 09175550193"
-                            className={input}
+                        <AddressPicker
+                            value={data.address}
+                            onChange={(v) => setData('address', v)}
+                            inputClass={input}
+                            labelClass={label}
                         />
-                        {err(errors.emergency_contact)}
+                        {err(errors.address)}
+                    </div>
+
+                    <div className="rounded-xl border border-neutral-200 p-4 space-y-3">
+                        <p className="text-sm font-semibold text-neutral-800">Emergency Contact</p>
+                        <div className="grid grid-cols-2 gap-3">
+                            <div>
+                                <label className={label}>Contact Name</label>
+                                <input
+                                    value={data.emergency_contact_name}
+                                    onChange={(e) => setData('emergency_contact_name', e.target.value)}
+                                    placeholder="Gloria Cruz"
+                                    className={input}
+                                />
+                                {err(errors.emergency_contact_name)}
+                            </div>
+                            <div>
+                                <label className={label}>Relationship</label>
+                                <select
+                                    value={data.emergency_contact_relationship}
+                                    onChange={(e) => setData('emergency_contact_relationship', e.target.value)}
+                                    className={input}
+                                >
+                                    <option value="">Select relationship</option>
+                                    {relationshipOptions.map((r) => (
+                                        <option key={r} value={r}>
+                                            {r}
+                                        </option>
+                                    ))}
+                                </select>
+                                {err(errors.emergency_contact_relationship)}
+                            </div>
+                        </div>
+                        <div>
+                            <label className={label}>Contact Number</label>
+                            <input
+                                value={data.emergency_contact_number}
+                                onChange={(e) => setData('emergency_contact_number', e.target.value)}
+                                placeholder="09175550193"
+                                inputMode="tel"
+                                className={input}
+                            />
+                            {err(errors.emergency_contact_number)}
+                        </div>
                     </div>
 
                     <div className="grid grid-cols-2 gap-3">

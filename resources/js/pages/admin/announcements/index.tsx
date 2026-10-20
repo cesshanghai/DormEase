@@ -1,12 +1,15 @@
 import AdminLayout from '@/layouts/admin-layout';
 import { Head, router, useForm } from '@inertiajs/react';
-import { Building2, Clock, Megaphone, Pencil, Plus, Send, Trash2, Users, X } from 'lucide-react';
+import { Building2, Clock, Globe, Lock, Megaphone, Pencil, Plus, Send, Trash2, UserRound, Users, X } from 'lucide-react';
 import { FormEventHandler, ReactNode, useState } from 'react';
+
+type Audience = 'public' | 'residents' | 'guests';
 
 interface AnnouncementItem {
     announcement_id: number;
     title: string;
     message: string;
+    audience?: Audience;
     posted_at: string;
     poster: { user_id: number; full_name: string } | null;
 }
@@ -17,6 +20,35 @@ interface Props {
     postedToday?: number;
     status?: string | null;
 }
+
+const audienceOptions: { value: Audience; label: string; short: string; help: string; badge: string; icon: ReactNode }[] = [
+    {
+        value: 'public',
+        label: 'Public',
+        short: 'Public · Everyone',
+        help: 'Shown to everyone: guests on the room portal and logged-in residents.',
+        badge: 'bg-sky-50 text-sky-600',
+        icon: <Globe className="w-3 h-3" />,
+    },
+    {
+        value: 'residents',
+        label: 'Private',
+        short: 'Private · Residents only',
+        help: 'Shown only to logged-in residents. Guests will not see it.',
+        badge: 'bg-rose-50 text-rose-600',
+        icon: <Lock className="w-3 h-3" />,
+    },
+    {
+        value: 'guests',
+        label: 'Guests only',
+        short: 'Guests only',
+        help: 'Shown only to visitors who are not logged in (room portal).',
+        badge: 'bg-amber-50 text-amber-600',
+        icon: <UserRound className="w-3 h-3" />,
+    },
+];
+
+const getAudience = (value?: Audience) => audienceOptions.find((o) => o.value === value) ?? audienceOptions[0];
 
 const formatDate = (date: string) => {
     const d = new Date(date);
@@ -61,7 +93,7 @@ export default function AnnouncementsIndex({ announcements = [], residentCount =
                     </p>
                     <h1 className="text-2xl font-semibold mb-1">Announcements &amp; Bulletins</h1>
                     <p className="text-white/70 text-sm max-w-md">
-                        Broadcast notices, curfew reminders, and maintenance schedules to all boarders across the dormitory.
+                        Broadcast notices, curfew reminders, and maintenance schedules to residents, guests, or everyone.
                     </p>
                 </div>
                 <button
@@ -76,45 +108,48 @@ export default function AnnouncementsIndex({ announcements = [], residentCount =
             {status && <div className="mb-4 rounded-lg bg-emerald-50 text-emerald-700 text-sm px-4 py-2.5">{status}</div>}
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-6">
-                {statCard('Active Bulletins', String(announcements.length), 'Across all rooms', <Megaphone className="w-4 h-4" />)}
+                {statCard('Active Bulletins', String(announcements.length), 'Across all audiences', <Megaphone className="w-4 h-4" />)}
                 {statCard('Posted Today', String(postedToday), 'Since midnight', <Clock className="w-4 h-4" />)}
                 {statCard('Boarders Registered', String(residentCount), 'Broadcast scope', <Users className="w-4 h-4" />)}
             </div>
 
             <div className="bg-white border border-neutral-200 rounded-2xl divide-y divide-neutral-100">
-                {announcements.map((a) => (
-                    <div key={a.announcement_id} className="flex gap-4 p-5">
-                        <div className="w-10 h-10 rounded-lg bg-rose-50 text-[#862846] border border-rose-200 flex items-center justify-center shrink-0">
-                            <Megaphone className="w-4 h-4" />
-                        </div>
-
-                        <div className="flex-1 min-w-0">
-                            <div className="flex items-start justify-between gap-3">
-                                <div className="min-w-0">
-                                    <h3 className="text-base font-semibold text-neutral-900">{a.title}</h3>
-                                    <p className="flex items-center gap-1.5 text-[11px] text-neutral-400 mt-0.5">
-                                        <Clock className="w-3 h-3" /> {formatDate(a.posted_at)}
-                                        {a.poster && <span> · Posted by {a.poster.full_name}</span>}
-                                    </p>
-                                </div>
-                                <div className="flex items-center gap-2 shrink-0">
-                                    <button onClick={() => setEditing(a)} className="text-neutral-400 hover:text-[#862846]" title="Edit">
-                                        <Pencil className="w-4 h-4" />
-                                    </button>
-                                    <button onClick={() => remove(a)} className="text-rose-400 hover:text-rose-600" title="Delete">
-                                        <Trash2 className="w-4 h-4" />
-                                    </button>
-                                </div>
+                {announcements.map((a) => {
+                    const audience = getAudience(a.audience);
+                    return (
+                        <div key={a.announcement_id} className="flex gap-4 p-5">
+                            <div className="w-10 h-10 rounded-lg bg-rose-50 text-[#862846] border border-rose-200 flex items-center justify-center shrink-0">
+                                <Megaphone className="w-4 h-4" />
                             </div>
 
-                            <p className="text-sm text-neutral-600 mt-2 whitespace-pre-line">{a.message}</p>
+                            <div className="flex-1 min-w-0">
+                                <div className="flex items-start justify-between gap-3">
+                                    <div className="min-w-0">
+                                        <h3 className="text-base font-semibold text-neutral-900">{a.title}</h3>
+                                        <p className="flex items-center gap-1.5 text-[11px] text-neutral-400 mt-0.5">
+                                            <Clock className="w-3 h-3" /> {formatDate(a.posted_at)}
+                                            {a.poster && <span> · Posted by {a.poster.full_name}</span>}
+                                        </p>
+                                    </div>
+                                    <div className="flex items-center gap-2 shrink-0">
+                                        <button onClick={() => setEditing(a)} className="text-neutral-400 hover:text-[#862846]" title="Edit">
+                                            <Pencil className="w-4 h-4" />
+                                        </button>
+                                        <button onClick={() => remove(a)} className="text-rose-400 hover:text-rose-600" title="Delete">
+                                            <Trash2 className="w-4 h-4" />
+                                        </button>
+                                    </div>
+                                </div>
 
-                            <p className="flex items-center gap-1 mt-3 text-[11px] text-neutral-400">
-                                <Users className="w-3 h-3" /> Audience: All Residents
-                            </p>
+                                <p className="text-sm text-neutral-600 mt-2 whitespace-pre-line">{a.message}</p>
+
+                                <span className={`inline-flex items-center gap-1 mt-3 text-[11px] px-2 py-0.5 rounded-full ${audience.badge}`}>
+                                    {audience.icon} {audience.short}
+                                </span>
+                            </div>
                         </div>
-                    </div>
-                ))}
+                    );
+                })}
                 {announcements.length === 0 && <p className="text-center text-sm text-neutral-400 py-12">No announcements yet.</p>}
             </div>
 
@@ -134,9 +169,10 @@ export default function AnnouncementsIndex({ announcements = [], residentCount =
 function AnnouncementModal({ announcement, onClose }: { announcement: AnnouncementItem | null; onClose: () => void }) {
     const isEdit = announcement !== null;
 
-    const { data, setData, post, put, processing, errors } = useForm({
+    const { data, setData, post, put, processing, errors } = useForm<{ title: string; message: string; audience: Audience }>({
         title: announcement?.title ?? '',
         message: announcement?.message ?? '',
+        audience: announcement?.audience ?? 'public',
     });
 
     const submit: FormEventHandler = (e) => {
@@ -165,7 +201,7 @@ function AnnouncementModal({ announcement, onClose }: { announcement: Announceme
                 </span>
                 <h2 className="text-xl font-semibold text-neutral-900">{isEdit ? 'Edit Announcement' : 'Create New Announcement'}</h2>
                 <p className="text-xs text-neutral-500 mt-1 mb-5">
-                    Publish an update or advisory to the resident mobile portal and guest feed.
+                    Publish an update or advisory to the resident portal and guest feed.
                 </p>
 
                 <form onSubmit={submit} className="space-y-4">
@@ -190,6 +226,39 @@ function AnnouncementModal({ announcement, onClose }: { announcement: Announceme
                             className={input}
                         />
                         {err(errors.message)}
+                    </div>
+
+                    <div>
+                        <label className={label}>Who can see this? *</label>
+                        <div className="space-y-2">
+                            {audienceOptions.map((o) => {
+                                const selected = data.audience === o.value;
+                                return (
+                                    <label
+                                        key={o.value}
+                                        className={`flex items-start gap-3 rounded-lg border p-3 cursor-pointer transition ${
+                                            selected ? 'border-[#862846] bg-rose-50/60' : 'border-neutral-200 hover:bg-neutral-50'
+                                        }`}
+                                    >
+                                        <input
+                                            type="radio"
+                                            name="audience"
+                                            value={o.value}
+                                            checked={selected}
+                                            onChange={() => setData('audience', o.value)}
+                                            className="mt-1 accent-[#862846]"
+                                        />
+                                        <div>
+                                            <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-900">
+                                                {o.icon} {o.label}
+                                            </p>
+                                            <p className="text-xs text-neutral-500 mt-0.5">{o.help}</p>
+                                        </div>
+                                    </label>
+                                );
+                            })}
+                        </div>
+                        {err(errors.audience)}
                     </div>
 
                     <div className="flex items-center justify-end gap-2 pt-1">

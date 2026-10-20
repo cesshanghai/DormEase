@@ -1,6 +1,24 @@
-import { Head, router, useForm, usePage } from '@inertiajs/react';
-import { Bell, Building2, ChevronRight, Heart, LoaderCircle, LogOut, Megaphone, Sparkles, Upload, Wrench, X } from 'lucide-react';
-import { FormEventHandler, ReactNode, useState } from 'react';
+import { Head, Link, router, useForm, usePage } from '@inertiajs/react';
+import {
+    Bell,
+    Building2,
+    ChevronRight,
+    Eraser,
+    Eye,
+    FileText,
+    Heart,
+    LoaderCircle,
+    LogOut,
+    Megaphone,
+    PenLine,
+    Printer,
+    Receipt,
+    Sparkles,
+    Upload,
+    Wrench,
+    X,
+} from 'lucide-react';
+import { FormEventHandler, ReactNode, useEffect, useRef, useState } from 'react';
 
 interface Announcement {
     id: number;
@@ -8,25 +26,43 @@ interface Announcement {
     body: string;
     date: string;
 }
+
+interface TenantPayment {
+    payment_id: number;
+    amount: string;
+    status: 'pending' | 'paid' | 'overdue' | 'rejected';
+    payment_method: string;
+    due_date: string;
+    payment_date: string | null;
+    proof_image_url: string | null;
+    tenant_signature: string | null;
+    rejection_reason: string | null;
+}
+
 interface Props {
     room?: { number: string; bed: string; occupied: number; capacity: number } | null;
     rent?: { amount: number; status: 'pending' | 'review' | 'paid' } | null;
+    payment?: TenantPayment | null;
+    address?: string | null;
     announcements?: Announcement[];
+    status?: string | null;
 }
+
 interface Shared {
     auth: { user: { full_name: string } };
     [key: string]: unknown;
 }
 
 const maroon = 'linear-gradient(135deg, #862846 0%, #5a1029 100%)';
-const input =
-    'w-full rounded-lg border border-neutral-200 bg-neutral-100 px-3 py-2.5 text-sm focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#862846]';
+
+const fmtLong = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'long', day: '2-digit', year: 'numeric' });
+const fmtShort = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
     return (
         <div className="fixed inset-0 z-50 flex items-end justify-center bg-black/40 p-0 md:items-center md:p-6">
-            <div className="w-full max-w-md rounded-t-2xl bg-white p-5 md:rounded-2xl">
-                <div className="mb-4 flex items-center justify-between">
+            <div className="max-h-[92vh] w-full max-w-md overflow-y-auto rounded-t-2xl bg-white p-5 md:rounded-2xl">
+                <div className="mb-4 flex items-center justify-between print:hidden">
                     <h2 className="text-base font-semibold text-neutral-900">{title}</h2>
                     <button onClick={onClose} aria-label="Close" className="text-neutral-500 hover:text-neutral-700">
                         <X className="h-5 w-5" />
@@ -38,10 +74,10 @@ function Modal({ title, onClose, children }: { title: string; onClose: () => voi
     );
 }
 
-const Submit = ({ busy, children }: { busy: boolean; children: ReactNode }) => (
+const Submit = ({ busy, disabled = false, children }: { busy: boolean; disabled?: boolean; children: ReactNode }) => (
     <button
         type="submit"
-        disabled={busy}
+        disabled={busy || disabled}
         style={{ background: maroon }}
         className="flex w-full items-center justify-center gap-2 rounded-lg py-3 text-sm font-medium text-white disabled:opacity-50"
     >
@@ -50,49 +86,35 @@ const Submit = ({ busy, children }: { busy: boolean; children: ReactNode }) => (
     </button>
 );
 
-export default function Dashboard({ room = null, rent = null, announcements = [] }: Props) {
+export default function Dashboard({ room = null, rent = null, payment = null, address = null, announcements = [], status = null }: Props) {
     const { auth } = usePage<Shared>().props;
-    const fullName = auth?.user?.full_name ?? 'Resident';
+    const fullName = auth?.user?.full_name ?? 'Tenant';
     const firstName = fullName.split(' ')[0];
 
     const [menu, setMenu] = useState(false);
-    const [modal, setModal] = useState<'issue' | 'proof' | null>(null);
+    const [modal, setModal] = useState<'upload' | 'view' | 'receipt' | 'sign' | null>(null);
     const [showAll, setShowAll] = useState(false);
 
-    const issue = useForm<{ category: string; description: string; photo: File | null }>({
-        category: 'Plumbing',
-        description: '',
-        photo: null,
-    });
-    const proof = useForm<{ proof: File | null }>({ proof: null });
+    // Work out the rent status from the latest payment (falls back to the old `rent` prop).
+    const rentKey: 'pending' | 'review' | 'paid' | 'overdue' = payment
+        ? payment.status === 'paid'
+            ? 'paid'
+            : payment.status === 'overdue'
+              ? 'overdue'
+              : payment.status === 'pending' && payment.proof_image_url
+                ? 'review'
+                : 'pending'
+        : (rent?.status ?? 'pending');
 
-    const sendIssue: FormEventHandler = (e) => {
-        e.preventDefault();
-        issue.post('/tenant/maintenance', {
-            forceFormData: true,
-            onSuccess: () => {
-                issue.reset();
-                setModal(null);
-            },
-        });
+    const badges = {
+        paid: { text: 'PAID', cls: 'bg-emerald-50 text-emerald-600' },
+        review: { text: 'IN REVIEW', cls: 'bg-sky-50 text-sky-600' },
+        overdue: { text: 'OVERDUE', cls: 'bg-rose-50 text-rose-600' },
+        pending: { text: 'PENDING', cls: 'bg-amber-50 text-amber-600' },
     };
-    const sendProof: FormEventHandler = (e) => {
-        e.preventDefault();
-        proof.post('/tenant/payments/proof', {
-            forceFormData: true,
-            onSuccess: () => {
-                proof.reset();
-                setModal(null);
-            },
-        });
-    };
-
-    const badge =
-        rent?.status === 'paid'
-            ? { text: 'PAID', cls: 'bg-emerald-50 text-emerald-600' }
-            : rent?.status === 'review'
-              ? { text: 'IN REVIEW', cls: 'bg-sky-50 text-sky-600' }
-              : { text: 'PENDING', cls: 'bg-amber-50 text-amber-600' };
+    const badge = badges[rentKey];
+    const amount = payment ? Number(payment.amount) : (rent?.amount ?? 0);
+    const canUpload = rentKey === 'pending' || rentKey === 'overdue';
 
     const shown = showAll ? announcements : announcements.slice(0, 3);
 
@@ -109,7 +131,7 @@ export default function Dashboard({ room = null, rent = null, announcements = []
                         </div>
                         <div className="leading-tight">
                             <p className="text-sm font-semibold text-[#862846]">DormEase</p>
-                            <p className="text-[10px] text-neutral-500">Resident Dashboard</p>
+                            <p className="text-[10px] text-neutral-500">Tenant Dashboard</p>
                         </div>
                     </div>
                     <div className="relative flex items-center gap-2">
@@ -141,10 +163,12 @@ export default function Dashboard({ room = null, rent = null, announcements = []
 
             <main className="mx-auto max-w-sm px-5 py-5 md:max-w-2xl lg:grid lg:max-w-6xl lg:grid-cols-5 lg:gap-6 lg:px-8 lg:py-8">
                 <div className="space-y-4 lg:col-span-3">
+                    {status && <div className="rounded-lg bg-emerald-50 px-4 py-2.5 text-sm text-emerald-700">{status}</div>}
+
                     {/* Banner */}
                     <section style={{ background: maroon }} className="rounded-2xl p-5 text-white shadow-md lg:p-7">
                         <div className="flex gap-2 text-[10px] font-medium">
-                            <span className="rounded-full bg-white/20 px-2.5 py-1">RESIDENT PORTAL</span>
+                            <span className="rounded-full bg-white/20 px-2.5 py-1">TENANT PORTAL</span>
                             {room && <span className="rounded-full bg-white/20 px-2.5 py-1">ROOM {room.number}</span>}
                         </div>
                         <h1 className="mt-3 text-xl font-semibold lg:text-3xl">Welcome back, {firstName}</h1>
@@ -152,12 +176,12 @@ export default function Dashboard({ room = null, rent = null, announcements = []
                     </section>
 
                     {/* Report issue */}
-                    <button
-                        onClick={() => setModal('issue')}
+                    <Link
+                        href="/tenant/report"
                         className="flex w-full items-center justify-center gap-2 rounded-xl bg-rose-400 py-3.5 text-sm font-semibold text-white shadow-md hover:bg-rose-500 lg:w-auto lg:px-8"
                     >
                         <Wrench className="h-4 w-4" /> Report an Issue <Sparkles className="h-3.5 w-3.5" />
-                    </button>
+                    </Link>
 
                     {/* Room + rent */}
                     <div className="grid grid-cols-2 gap-3">
@@ -180,18 +204,101 @@ export default function Dashboard({ room = null, rent = null, announcements = []
                                 <p className="text-[11px] text-neutral-500">Rent Status</p>
                                 <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>{badge.text}</span>
                             </div>
-                            <p className="mt-2 text-xl font-semibold text-neutral-900">₱{(rent?.amount ?? 0).toLocaleString()}</p>
+                            <p className="mt-2 text-xl font-semibold text-neutral-900">₱{amount.toLocaleString()}</p>
                             <p className="text-xs text-neutral-500">per bed space</p>
-                            {rent?.status === 'pending' && (
+
+                            {canUpload && (
                                 <button
-                                    onClick={() => setModal('proof')}
+                                    onClick={() => setModal('upload')}
                                     className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 py-2 text-xs font-medium text-[#862846] hover:bg-rose-100"
                                 >
                                     <Upload className="h-3.5 w-3.5" /> Upload Proof
                                 </button>
                             )}
+                            {rentKey === 'review' && (
+                                <button
+                                    onClick={() => setModal('view')}
+                                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100"
+                                >
+                                    <Eye className="h-3.5 w-3.5" /> View Proof
+                                </button>
+                            )}
+                            {rentKey === 'paid' && (
+                                <button
+                                    onClick={() => setModal('receipt')}
+                                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                                >
+                                    <Receipt className="h-3.5 w-3.5" /> View Receipt
+                                </button>
+                            )}
                         </section>
                     </div>
+
+                    {/* Payment proof + signature */}
+                    {payment && (
+                        <section className="rounded-2xl border border-neutral-200 bg-white p-4">
+                            <div className="mb-3 flex items-center justify-between">
+                                <h2 className="text-sm font-semibold text-neutral-900">Payment Proof &amp; Signature</h2>
+                                <span className="text-[11px] text-neutral-400">Due {fmtShort(payment.due_date)}</span>
+                            </div>
+
+                            {payment.status === 'rejected' && (
+                                <div className="mb-3 rounded-lg border border-rose-100 bg-rose-50 px-3 py-2 text-xs text-rose-700">
+                                    Your last proof was rejected{payment.rejection_reason ? `: ${payment.rejection_reason}` : '.'} Please upload a clear photo
+                                    again.
+                                </div>
+                            )}
+
+                            <div className="grid grid-cols-2 gap-3">
+                                {/* Proof */}
+                                <div>
+                                    <p className="mb-1.5 text-[11px] uppercase tracking-wide text-neutral-400">Proof of payment</p>
+                                    {payment.proof_image_url ? (
+                                        <button
+                                            onClick={() => setModal('view')}
+                                            className="block w-full overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50"
+                                        >
+                                            <img src={payment.proof_image_url} alt="Proof of payment" className="h-24 w-full object-cover" />
+                                        </button>
+                                    ) : (
+                                        <div className="flex h-24 flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-neutral-300 text-xs text-neutral-400">
+                                            <FileText className="h-4 w-4" />
+                                            No proof yet
+                                        </div>
+                                    )}
+                                </div>
+
+                                {/* Signature */}
+                                <div>
+                                    <p className="mb-1.5 text-[11px] uppercase tracking-wide text-neutral-400">Your signature</p>
+                                    {payment.tenant_signature ? (
+                                        <div className="flex h-24 items-center justify-center rounded-lg border border-neutral-200 bg-neutral-50">
+                                            <img src={payment.tenant_signature} alt="Your signature" className="max-h-20 object-contain" />
+                                        </div>
+                                    ) : (
+                                        <button
+                                            onClick={() => setModal('sign')}
+                                            className="flex h-24 w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#862846]/40 bg-rose-50 text-xs font-medium text-[#862846] hover:bg-rose-100"
+                                        >
+                                            <PenLine className="h-4 w-4" />
+                                            Tap to sign
+                                        </button>
+                                    )}
+                                </div>
+                            </div>
+
+                            <div className="mt-3 flex items-center justify-between text-xs text-neutral-500">
+                                <span>
+                                    {payment.payment_method} · {rentKey === 'review' ? 'Waiting for admin approval' : badge.text.toLowerCase()}
+                                </span>
+                                {payment.tenant_signature && (
+                                    <button onClick={() => setModal('sign')} className="font-medium text-[#862846] hover:underline">
+                                        Re-sign
+                                    </button>
+                                )}
+                            </div>
+                        </section>
+                    )}
                 </div>
 
                 {/* Announcements */}
@@ -225,48 +332,342 @@ export default function Dashboard({ room = null, rent = null, announcements = []
                 </section>
             </main>
 
-            {modal === 'issue' && (
-                <Modal title="Report an Issue" onClose={() => setModal(null)}>
-                    <form onSubmit={sendIssue} className="space-y-3">
-                        <select value={issue.data.category} onChange={(e) => issue.setData('category', e.target.value)} className={input}>
-                            {['Plumbing', 'Electrical', 'Furniture', 'Cleaning', 'Other'].map((c) => (
-                                <option key={c}>{c}</option>
-                            ))}
-                        </select>
-                        <textarea
-                            required
-                            rows={4}
-                            placeholder="Describe the problem"
-                            value={issue.data.description}
-                            onChange={(e) => issue.setData('description', e.target.value)}
-                            className={input}
-                        />
-                        <input type="file" accept="image/*" onChange={(e) => issue.setData('photo', e.target.files?.[0] ?? null)} className="text-xs" />
-                        {Object.values(issue.errors).map((m) => (
-                            <p key={m} className="text-xs text-rose-500">{m}</p>
-                        ))}
-                        <Submit busy={issue.processing}>Send report</Submit>
-                    </form>
+            {modal === 'upload' && <UploadModal address={address} onClose={() => setModal(null)} />}
+
+            {modal === 'view' && payment?.proof_image_url && (
+                <Modal title="Your Proof of Payment" onClose={() => setModal(null)}>
+                    <img
+                        src={payment.proof_image_url}
+                        alt="Proof of payment"
+                        className="max-h-80 w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain"
+                    />
+                    <p className="mt-3 text-xs text-neutral-500">
+                        {payment.payment_method} · ₱{Number(payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })} · Due{' '}
+                        {fmtShort(payment.due_date)}
+                    </p>
+                    <button
+                        onClick={() => setModal(null)}
+                        className="mt-4 w-full rounded-lg border border-neutral-300 py-2.5 text-sm text-neutral-600"
+                    >
+                        Close
+                    </button>
                 </Modal>
             )}
 
-            {modal === 'proof' && (
-                <Modal title="Upload Proof of Payment" onClose={() => setModal(null)}>
-                    <form onSubmit={sendProof} className="space-y-3">
-                        <input
-                            required
-                            type="file"
-                            accept="image/*,.pdf"
-                            onChange={(e) => proof.setData('proof', e.target.files?.[0] ?? null)}
-                            className="text-xs"
-                        />
-                        {Object.values(proof.errors).map((m) => (
-                            <p key={m} className="text-xs text-rose-500">{m}</p>
-                        ))}
-                        <Submit busy={proof.processing}>Send proof</Submit>
-                    </form>
-                </Modal>
+            {modal === 'sign' && payment && <SignModal payment={payment} onClose={() => setModal(null)} />}
+
+            {modal === 'receipt' && payment && (
+                <ReceiptModal
+                    payment={payment}
+                    fullName={fullName}
+                    address={address}
+                    onClose={() => setModal(null)}
+                    onSign={() => setModal('sign')}
+                />
             )}
+        </div>
+    );
+}
+
+/* ---------------- Upload Proof (with signature) ---------------- */
+
+function UploadModal({ address, onClose }: { address: string | null; onClose: () => void }) {
+    const form = useForm<{ proof: File | null; signature: string; address: string }>({
+        proof: null,
+        signature: '',
+        address: address ?? '',
+    });
+
+    const send: FormEventHandler = (e) => {
+        e.preventDefault();
+        form.post('/tenant/payments/proof', {
+            forceFormData: true,
+            preserveScroll: true,
+            onSuccess: () => onClose(),
+        });
+    };
+
+    return (
+        <Modal title="Upload Proof of Payment" onClose={onClose}>
+            <form onSubmit={send} className="space-y-4">
+                <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-700">Proof photo</label>
+                    <input
+                        required
+                        type="file"
+                        accept="image/*"
+                        onChange={(e) => form.setData('proof', e.target.files?.[0] ?? null)}
+                        className="text-xs"
+                    />
+                </div>
+
+                <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-700">Address</label>
+                    <input
+                        value={form.data.address}
+                        onChange={(e) => form.setData('address', e.target.value)}
+                        placeholder="Your home address"
+                        className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                    />
+                </div>
+
+                <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-700">Your signature *</label>
+                    <SignaturePad onChange={(v) => form.setData('signature', v)} />
+                </div>
+
+                {Object.values(form.errors).map((m) => (
+                    <p key={m} className="text-xs text-rose-500">
+                        {m}
+                    </p>
+                ))}
+                <Submit busy={form.processing} disabled={!form.data.signature}>
+                    Send proof
+                </Submit>
+                {!form.data.signature && <p className="text-center text-[11px] text-neutral-400">Please sign above before sending.</p>}
+            </form>
+        </Modal>
+    );
+}
+
+/* ---------------- Sign (or re-sign) ---------------- */
+
+function SignModal({ payment, onClose }: { payment: TenantPayment; onClose: () => void }) {
+    const form = useForm<{ signature: string }>({ signature: '' });
+
+    const save: FormEventHandler = (e) => {
+        e.preventDefault();
+        form.post(`/tenant/payments/${payment.payment_id}/sign`, {
+            preserveScroll: true,
+            onSuccess: () => onClose(),
+        });
+    };
+
+    return (
+        <Modal title="Sign Your Payment" onClose={onClose}>
+            <form onSubmit={save} className="space-y-4">
+                <p className="text-xs text-neutral-500">
+                    Sign in the box below. Your signature appears on the official receipt for ₱
+                    {Number(payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}.
+                </p>
+                <SignaturePad onChange={(v) => form.setData('signature', v)} />
+                {Object.values(form.errors).map((m) => (
+                    <p key={m} className="text-xs text-rose-500">
+                        {m}
+                    </p>
+                ))}
+                <Submit busy={form.processing} disabled={!form.data.signature}>
+                    Save signature
+                </Submit>
+            </form>
+        </Modal>
+    );
+}
+
+/* ---------------- Official Receipt (read-only for tenant) ---------------- */
+
+const BUSINESS = {
+    name: 'C. NARCISO BUILDING',
+    address: 'San Vicente, Urdaneta City, Pangasinan',
+    owner: 'CONCHITA C. NARCISO - Prop.',
+    tin: '297-740-608-000',
+    signatory: 'Rischiadel Quijom',
+};
+
+// Keep this the same as the admin page so the receipt numbers match.
+const RECEIPT_OFFSET = 580;
+const receiptNo = (id: number) => String(RECEIPT_OFFSET + id).padStart(4, '0');
+
+function ReceiptModal({
+    payment,
+    fullName,
+    address,
+    onClose,
+    onSign,
+}: {
+    payment: TenantPayment;
+    fullName: string;
+    address: string | null;
+    onClose: () => void;
+    onSign: () => void;
+}) {
+    const date = fmtLong(payment.payment_date ?? payment.due_date);
+    const forMonth = new Date(payment.due_date).toLocaleDateString('en-US', { month: 'short', year: 'numeric' });
+    const amount = Number(payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 });
+    const line = 'border-b border-dotted border-neutral-500 px-1 font-medium text-neutral-900';
+
+    return (
+        <Modal title="Official Receipt" onClose={onClose}>
+            <style>{`
+                @media print {
+                    body * { visibility: hidden; }
+                    #receipt-print, #receipt-print * { visibility: visible; }
+                    #receipt-print { position: fixed; left: 0; top: 0; width: 100%; border: 1px solid #000; }
+                }
+            `}</style>
+
+            <div id="receipt-print" className="rounded-lg border border-neutral-300 bg-white p-4 text-sm">
+                <div className="mb-3 text-center leading-tight">
+                    <p className="font-black tracking-wide text-neutral-900">{BUSINESS.name}</p>
+                    <p className="text-xs text-neutral-700">{BUSINESS.address}</p>
+                    <p className="text-xs font-semibold text-neutral-800">{BUSINESS.owner}</p>
+                    <p className="text-xs text-neutral-700">Non VAT Reg. TIN: {BUSINESS.tin}</p>
+                </div>
+
+                <div className="mb-3 flex items-end justify-between">
+                    <p className="font-black text-neutral-900">OFFICIAL RECEIPT</p>
+                    <p className="text-sm">
+                        No. <span className="font-semibold tracking-wider text-red-600">{receiptNo(payment.payment_id)}</span>
+                    </p>
+                </div>
+
+                <div className="space-y-2.5">
+                    <div className="flex gap-2">
+                        <span className="shrink-0 text-neutral-600">Date</span>
+                        <span className={`${line} flex-1`}>{date}</span>
+                    </div>
+                    <div className="flex gap-2">
+                        <span className="shrink-0 text-neutral-600">Received from</span>
+                        <span className={`${line} flex-1`}>{fullName}</span>
+                    </div>
+                    <div className="flex gap-2">
+                        <span className="shrink-0 text-neutral-600">Address</span>
+                        <span className={`${line} flex-1`}>{address ?? '\u00A0'}</span>
+                    </div>
+                    <div className="flex gap-2">
+                        <span className="shrink-0 text-neutral-600">the amount of Pesos</span>
+                        <span className={`${line} flex-1`}>{amount}</span>
+                    </div>
+                    <div className="flex gap-2">
+                        <span className="shrink-0 text-neutral-600">in partial/full payment of</span>
+                        <span className={`${line} flex-1`}>
+                            Rent of {forMonth} ({payment.payment_method})
+                        </span>
+                    </div>
+                    <div className="flex items-center gap-2">
+                        <span className="shrink-0 text-neutral-600">₱</span>
+                        <span className={`${line} flex-1 text-base font-semibold`}>{amount}</span>
+                    </div>
+                </div>
+
+                <div className="mt-7 flex items-end justify-between gap-3">
+                    <div className="w-36 text-center">
+                        <div className="flex h-12 items-end justify-center">
+                            {payment.tenant_signature && (
+                                <img src={payment.tenant_signature} alt="Tenant signature" className="max-h-12 object-contain" />
+                            )}
+                        </div>
+                        <p className="mt-0.5 border-t border-neutral-700 pt-0.5 text-xs text-neutral-600">Tenant Signature</p>
+                    </div>
+                    <div className="w-40 text-center">
+                        <p className="border-b border-neutral-700 pb-0.5 font-serif italic text-neutral-900">{BUSINESS.signatory}</p>
+                        <p className="mt-0.5 text-xs text-neutral-600">Authorized Signature</p>
+                    </div>
+                </div>
+            </div>
+
+            <div className="mt-4 flex gap-3 print:hidden">
+                {!payment.tenant_signature ? (
+                    <button
+                        onClick={onSign}
+                        className="flex flex-1 items-center justify-center gap-1.5 rounded-lg border border-[#862846]/40 bg-rose-50 py-2.5 text-sm font-medium text-[#862846]"
+                    >
+                        <PenLine className="h-4 w-4" /> Sign
+                    </button>
+                ) : (
+                    <button onClick={onClose} className="flex-1 rounded-lg border border-neutral-300 py-2.5 text-sm text-neutral-600">
+                        Close
+                    </button>
+                )}
+                <button
+                    onClick={() => window.print()}
+                    style={{ background: maroon }}
+                    className="flex flex-1 items-center justify-center gap-1.5 rounded-lg py-2.5 text-sm font-medium text-white"
+                >
+                    <Printer className="h-4 w-4" /> Print
+                </button>
+            </div>
+        </Modal>
+    );
+}
+
+/* ---------------- Signature Pad ---------------- */
+
+function SignaturePad({ onChange }: { onChange: (dataUrl: string) => void }) {
+    const canvasRef = useRef<HTMLCanvasElement>(null);
+    const drawing = useRef(false);
+    const [empty, setEmpty] = useState(true);
+
+    useEffect(() => {
+        const ctx = canvasRef.current?.getContext('2d');
+        if (!ctx) return;
+        ctx.lineWidth = 2.5;
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        ctx.strokeStyle = '#111111';
+    }, []);
+
+    const point = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const c = canvasRef.current!;
+        const r = c.getBoundingClientRect();
+        return { x: (e.clientX - r.left) * (c.width / r.width), y: (e.clientY - r.top) * (c.height / r.height) };
+    };
+
+    const start = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        const ctx = canvasRef.current!.getContext('2d')!;
+        const { x, y } = point(e);
+        ctx.beginPath();
+        ctx.moveTo(x, y);
+        ctx.lineTo(x + 0.1, y + 0.1);
+        ctx.stroke();
+        drawing.current = true;
+        canvasRef.current!.setPointerCapture(e.pointerId);
+    };
+
+    const move = (e: React.PointerEvent<HTMLCanvasElement>) => {
+        if (!drawing.current) return;
+        const ctx = canvasRef.current!.getContext('2d')!;
+        const { x, y } = point(e);
+        ctx.lineTo(x, y);
+        ctx.stroke();
+    };
+
+    const end = () => {
+        if (!drawing.current) return;
+        drawing.current = false;
+        setEmpty(false);
+        onChange(canvasRef.current!.toDataURL('image/png'));
+    };
+
+    const clear = () => {
+        const c = canvasRef.current!;
+        c.getContext('2d')!.clearRect(0, 0, c.width, c.height);
+        setEmpty(true);
+        onChange('');
+    };
+
+    return (
+        <div>
+            <div className="relative rounded-lg border border-dashed border-neutral-300 bg-neutral-50">
+                <canvas
+                    ref={canvasRef}
+                    width={480}
+                    height={160}
+                    onPointerDown={start}
+                    onPointerMove={move}
+                    onPointerUp={end}
+                    onPointerLeave={end}
+                    className="h-[160px] w-full cursor-crosshair touch-none"
+                />
+                {empty && (
+                    <span className="pointer-events-none absolute inset-0 flex items-center justify-center text-xs text-neutral-400">
+                        Sign here with your finger or mouse
+                    </span>
+                )}
+            </div>
+            <button type="button" onClick={clear} className="mt-1.5 flex items-center gap-1 text-xs text-neutral-500 hover:text-[#862846]">
+                <Eraser className="h-3 w-3" /> Clear signature
+            </button>
         </div>
     );
 }

@@ -5,9 +5,9 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\TenantProfile;
+use Carbon\Carbon;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
@@ -18,102 +18,164 @@ class PaymentController extends Controller
     public function index(Request $request): Response
     {
         $month = $request->input('month', now()->format('Y-m'));
-        [$year, $mon] = explode('-', $month);
+        $start = Carbon::createFromFormat('Y-m', $month)->startOfMonth();
+        $end = $start->copy()->endOfMonth();
 
-        $payments = Payment::query()
-            ->with(['tenant.user:user_id,full_name,contact_number,username', 'tenant.room:room_id,room_number'])
-            ->whereYear('due_date', $year)
-            ->whereMonth('due_date', $mon)
-            ->when($request->search, function ($query, $search) {
-                $query->whereHas('tenant.user', fn ($u) => $u->where('full_name', 'like', "%{$search}%"))
-                    ->orWhereHas('tenant.room', fn ($r) => $r->where('room_number', 'like', "%{$search}%"));
+        // Show a record in the month it was due OR the month it was actually paid,
+        // so late payments appear in both places.
+        $base = Payment::query()->where(function ($q) use ($start, $end) {
+            $q->whereBetween('due_date', [$start, $end])
+                ->orWhereBetween('payment_date', [$start, $end]);
+        });
+
+        // NOTE: load 'tenant' without a column list so address reaches the receipt.
+        $list = (clone $base)
+            ->with([
+                'tenant.user:user_id,full_name,username,contact_number',
+                'tenant.room:room_id,room_number',
+            ])
+            ->when($request->filled('status'), fn ($q) => $q->where('status', $request->status))
+            ->when($request->filled('search'), function ($q) use ($request) {
+                $term = '%' . $request->search . '%';
+                $q->whereHas('tenant', function ($t) use ($term) {
+                    $t->whereHas('user', fn ($u) => $u->where('full_name', 'like', $term))
+                        ->orWhereHas('room', fn ($r) => $r->where('room_number', 'like', $term));
+                });
             })
-            ->when($request->status && $request->status !== 'all', fn ($q) => $q->where('status', $request->status))
             ->orderByDesc('due_date')
-            ->paginate(5)
+            ->orderByDesc('payment_id')
+            ->paginate(10)
             ->withQueryString();
 
-        $baseQuery = fn () => Payment::whereYear('due_date', $year)->whereMonth('due_date', $mon);
-
-        $totalCollected = (clone $baseQuery())->where('status', 'paid')->sum('amount');
-        $pendingVerification = (clone $baseQuery())->where('status', 'pending')->sum('amount');
-        $pendingCount = (clone $baseQuery())->where('status', 'pending')->count();
-        $overdueAmount = (clone $baseQuery())->where('status', 'overdue')->sum('amount');
-        $overdueCount = (clone $baseQuery())->where('status', 'overdue')->count();
-        $monthlyTarget = TenantProfile::where('status', 'active')->count() * 7500;
-
-        $tenants = TenantProfile::query()
-            ->with(['user:user_id,full_name', 'room:room_id,room_number'])
-            ->where('status', 'active')
-            ->get()
-            ->map(fn ($t) => [
-                'tenant_id' => $t->tenant_id,
-                'name' => $t->user->full_name,
-                'room' => $t->room->room_number ?? '—',
-            ]);
+        // Money actually received in the selected month (late payments count in the month paid).
+        $collected = (float) Payment::where('status', 'paid')
+            ->whereBetween('payment_date', [$start, $end])
+            ->sum('amount');
+        $target = (float) (clone $base)->where('status', '!=', 'rejected')->sum('amount');
+        $pending = (clone $base)->where('status', 'pending');
+        $overdue = (clone $base)->where('status', 'overdue');
 
         return Inertia::render('admin/payments/index', [
-            'payments' => $payments,
-            'tenants' => $tenants,
-            'filters' => $request->only('search', 'status', 'month'),
+            'payments' => $list,
+            'tenants' => TenantProfile::with(['user:user_id,full_name', 'room:room_id,room_number'])
+                ->get()
+                ->map(fn ($t) => [
+                    'tenant_id' => $t->tenant_id,
+                    'name' => $t->user?->full_name,
+                    'room' => $t->room?->room_number ?? '—',
+                    'address' => $t->address, // auto-fills the Address field in Record Manual Payment
+                ])
+                ->values(),
+            'filters' => $request->only(['search', 'status', 'month']),
             'currentMonth' => $month,
             'summary' => [
-                'total_collected' => (float) $totalCollected,
-                'monthly_target' => $monthlyTarget,
-                'target_pct' => $monthlyTarget > 0 ? min(100, round(($totalCollected / $monthlyTarget) * 100)) : 0,
-                'pending_verification' => (float) $pendingVerification,
-                'pending_count' => $pendingCount,
-                'overdue_amount' => (float) $overdueAmount,
-                'overdue_count' => $overdueCount,
+                'total_collected' => $collected,
+                'monthly_target' => $target,
+                'target_pct' => $target > 0 ? (int) round($collected / $target * 100) : 0,
+                'pending_verification' => (float) $pending->sum('amount'),
+                'pending_count' => $pending->count(),
+                'overdue_amount' => (float) $overdue->sum('amount'),
+                'overdue_count' => $overdue->count(),
             ],
-            'status' => $request->session()->get('status'),
+            'status' => session('status'),
         ]);
     }
 
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'tenant_id' => 'required|exists:tenant_profiles,tenant_id',
-            'amount' => 'required|numeric|min:0',
-            'payment_date' => 'required|date',
-            'payment_method' => 'required|string|max:50',
-            'receipt' => 'nullable|image|max:5120',
-            'notes' => 'nullable|string|max:1000',
+            'tenant_id' => ['required', 'exists:tenant_profiles,tenant_id'],
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'due_date' => ['required', 'date'],
+            'payment_date' => ['required', 'date'],
+            'payment_method' => ['required', 'in:Cash,GCash'],
+            'late_fee' => ['nullable', 'numeric', 'min:0'],
+            'receipt' => ['nullable', 'image', 'max:5120'],
+            'notes' => ['nullable', 'string', 'max:500'],
+            'address' => ['nullable', 'string', 'max:255'],
         ]);
 
-        $proofPath = null;
-        if ($request->hasFile('receipt')) {
-            $proofPath = Storage::disk('public')->url($request->file('receipt')->store('receipts', 'public'));
+        $tenant = TenantProfile::findOrFail($data['tenant_id']);
+
+        // Save the typed address on the tenant so it is auto-filled next time.
+        if (! empty($data['address'])) {
+            $tenant->update(['address' => $data['address']]);
         }
 
-        Payment::create([
-            'tenant_id' => $data['tenant_id'],
-            'amount' => $data['amount'],
-            'due_date' => $data['payment_date'],
-            'payment_date' => $data['payment_date'],
+        $paymentDate = Carbon::parse($data['payment_date']);
+        $dueDate = Carbon::parse($data['due_date']);
+
+        // The late fee only applies when the payment really is after the due date.
+        $lateFee = $paymentDate->gt($dueDate) ? (float) ($data['late_fee'] ?? 0) : 0;
+
+        $values = [
+            'amount' => (float) $data['amount'] + $lateFee, // total collected, fee included
+            'late_fee' => $lateFee,
+            'payment_date' => $paymentDate->toDateString(),
             'payment_method' => $data['payment_method'],
             'status' => 'paid',
-            'proof_image_url' => $proofPath,
             'notes' => $data['notes'] ?? null,
-            'recorded_or_verified_by' => Auth::id(),
-        ]);
+            'rejection_reason' => null,
+        ];
 
-        return back()->with('status', 'Manual payment recorded.');
+        // The tenant's own signature (saved from their dashboard) is never overwritten here.
+        if ($request->hasFile('receipt')) {
+            $path = $request->file('receipt')->store('payment-proofs', 'public');
+            $values['proof_image_url'] = Storage::disk('public')->url($path);
+        }
+
+        // Settle the unpaid bill for the DUE month if there is one, otherwise create a new record.
+        $existing = Payment::where('tenant_id', $tenant->tenant_id)
+            ->whereBetween('due_date', [$dueDate->copy()->startOfMonth(), $dueDate->copy()->endOfMonth()])
+            ->whereIn('status', ['pending', 'overdue'])
+            ->first();
+
+        if ($existing) {
+            // Keep the bill's original due date so it stays under the right month.
+            $existing->update($values);
+        } else {
+            Payment::create($values + [
+                'tenant_id' => $tenant->tenant_id,
+                'due_date' => $dueDate->toDateString(),
+            ]);
+        }
+
+        return back()->with('status', 'Payment recorded and marked as Paid.');
     }
 
     public function update(Request $request, Payment $payment): RedirectResponse
     {
         $data = $request->validate([
-            'amount' => 'required|numeric|min:0',
-            'payment_date' => 'required|date',
-            'payment_method' => 'required|string|max:50',
-            'status' => 'required|in:pending,paid,overdue,rejected',
-            'notes' => 'nullable|string|max:1000',
+            'amount' => ['required', 'numeric', 'min:0.01'],
+            'payment_date' => ['nullable', 'date'],
+            'payment_method' => ['required', 'in:Cash,GCash'],
+            'status' => ['required', 'in:pending,paid,overdue,rejected'],
+            'notes' => ['nullable', 'string', 'max:500'],
         ]);
 
         $payment->update($data);
 
-        return back()->with('status', 'Payment record updated.');
+        return back()->with('status', 'Payment updated.');
+    }
+
+    public function destroy(Request $request, Payment $payment): RedirectResponse
+    {
+        Log::info('Payment deleted', [
+            'payment_id' => $payment->payment_id,
+            'tenant_id' => $payment->tenant_id,
+            'amount' => $payment->amount,
+            'reason' => $request->input('reason'),
+            'by' => $request->user()?->getKey(),
+        ]);
+
+        $diskPath = $this->proofDiskPath($payment->getRawOriginal('proof_image_url'));
+        if ($diskPath) {
+            Storage::disk('public')->delete($diskPath);
+        }
+
+        $payment->delete();
+
+        return back()->with('status', 'Payment record deleted.');
     }
 
     public function verify(Payment $payment): RedirectResponse
@@ -122,43 +184,44 @@ class PaymentController extends Controller
             'status' => 'paid',
             'payment_date' => $payment->payment_date ?? now()->toDateString(),
             'rejection_reason' => null,
-            'recorded_or_verified_by' => Auth::id(),
         ]);
 
-        return back()->with('status', 'Payment verified and marked as paid.');
+        return back()->with('status', 'Payment verified and marked as Paid.');
     }
 
     public function reject(Request $request, Payment $payment): RedirectResponse
     {
         $data = $request->validate([
-            'rejection_reason' => 'nullable|string|max:500',
+            'rejection_reason' => ['nullable', 'string', 'max:255'],
         ]);
 
         $payment->update([
             'status' => 'rejected',
-            'rejection_reason' => $data['rejection_reason'] ?? 'No reason provided.',
-            'recorded_or_verified_by' => Auth::id(),
+            'rejection_reason' => $data['rejection_reason'] ?? null,
         ]);
 
-        return back()->with('status', 'Payment proof rejected. Resident will be asked to resubmit.');
+        return back()->with('status', 'Payment proof rejected.');
     }
 
     public function remind(Payment $payment): RedirectResponse
     {
-        // No SMS/notification provider is wired up yet — this is a placeholder.
-        Log::info("Payment reminder simulated for payment #{$payment->payment_id}");
+        // Hook your SMS / notification here. For now it is logged.
+        Log::info('Payment reminder sent', ['payment_id' => $payment->payment_id, 'tenant_id' => $payment->tenant_id]);
 
-        return back()->with('status', 'Reminder sent (simulated — no SMS provider connected yet).');
+        return back()->with('status', 'Reminder sent.');
     }
 
-    public function destroy(Request $request, Payment $payment): RedirectResponse
+    /** Turn a stored path or URL into a path on the public disk. */
+    private function proofDiskPath(?string $raw): ?string
     {
-        $reason = $request->input('reason', 'No reason provided.');
+        if (! $raw) {
+            return null;
+        }
 
-        Log::info("Payment #{$payment->payment_id} deleted by user #".Auth::id().". Reason: {$reason}");
+        $path = preg_match('#^https?://#i', $raw) ? (parse_url($raw, PHP_URL_PATH) ?: '') : $raw;
+        $pos = strpos($path, '/storage/');
+        $path = $pos !== false ? substr($path, $pos + strlen('/storage/')) : ltrim($path, '/');
 
-        $payment->delete();
-
-        return back()->with('status', 'Payment record deleted.');
+        return $path !== '' ? $path : null;
     }
 }

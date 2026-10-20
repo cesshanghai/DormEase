@@ -1,0 +1,92 @@
+<?php
+
+namespace App\Http\Controllers\Tenant;
+
+use App\Http\Controllers\Controller;
+use App\Models\Payment;
+use App\Models\TenantProfile;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
+use Inertia\Inertia;
+use Inertia\Response;
+
+class DashboardController extends Controller
+{
+    public function index(Request $request): Response
+    {
+        $profile = Auth::user()->tenantProfile?->load('room');
+
+        $room = null;
+        $rent = null;
+        $payment = null;
+        $paymentData = null;
+
+        if ($profile && $profile->room) {
+            $room = [
+                'number' => $profile->room->room_number,
+                'bed' => $profile->bed_number ? 'Bed '.$profile->bed_number : 'Bed',
+                'occupied' => TenantProfile::where('room_id', $profile->room_id)
+                    ->whereIn('status', ['active', 'pending'])->count(),
+                'capacity' => $profile->room->capacity,
+            ];
+        }
+
+        if ($profile) {
+            $payment = Payment::where('tenant_id', $profile->tenant_id)
+                ->orderByDesc('due_date')
+                ->orderByDesc('payment_id')
+                ->first();
+
+            if ($payment) {
+                $rent = [
+                    'amount' => (float) $payment->amount,
+                    'status' => match ($payment->status) {
+                        'paid' => 'paid',
+                        'pending' => $payment->proof_image_url ? 'review' : 'pending',
+                        default => 'pending',
+                    },
+                ];
+
+                $paymentData = [
+                    'payment_id' => $payment->payment_id,
+                    'amount' => $payment->amount,
+                    'status' => $payment->status,
+                    'payment_method' => $payment->payment_method,
+                    'due_date' => $payment->due_date,
+                    'payment_date' => $payment->payment_date,
+                    'proof_image_url' => $this->publicPath($payment->proof_image_url),
+                    'tenant_signature' => $payment->tenant_signature,
+                    'rejection_reason' => $payment->rejection_reason,
+                ];
+            }
+        }
+
+        return Inertia::render('tenant/dashboard', [
+            'room' => $room,
+            'rent' => $rent,
+            'payment' => $paymentData,
+            'address' => $profile?->address,
+            'announcements' => [], // wala pa tayong announcements module
+            'status' => $request->session()->get('status'),
+        ]);
+    }
+
+    /**
+     * Turn whatever is stored (a path, or a full URL with the wrong host)
+     * into a host-independent path like /storage/payment-proofs/x.jpg
+     */
+    private function publicPath(?string $value): ?string
+    {
+        if (! $value) {
+            return null;
+        }
+
+        if (preg_match('#^https?://#i', $value)) {
+            $value = parse_url($value, PHP_URL_PATH) ?: '';
+        }
+
+        $value = '/'.ltrim($value, '/');
+
+        return str_starts_with($value, '/storage/') ? $value : '/storage'.$value;
+    }
+}

@@ -1,7 +1,8 @@
 import AdminLayout from '@/layouts/admin-layout';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Pencil, Plus, Search, Trash2 } from 'lucide-react';
-import { FormEventHandler, useState } from 'react';
+import { Download, Pencil, Plus, Printer, QrCode, Search, Trash2, X } from 'lucide-react';
+import { QRCodeCanvas } from 'qrcode.react';
+import { FormEventHandler, useRef, useState } from 'react';
 
 interface Tenant {
     tenant_id: number;
@@ -36,6 +37,7 @@ interface RoomsIndexProps {
         avg_rate: number;
         maintenance_count: number;
     };
+    base_url?: string;
 }
 
 const statusStyle: Record<string, string> = {
@@ -44,10 +46,11 @@ const statusStyle: Record<string, string> = {
     maintenance: 'bg-amber-50 text-amber-600',
 };
 
-export default function RoomsIndex({ rooms, filters, summary }: RoomsIndexProps) {
+export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsIndexProps) {
     const [search, setSearch] = useState(filters.search ?? '');
     const [status, setStatus] = useState(filters.status ?? 'all');
     const [showAdd, setShowAdd] = useState(false);
+    const [qrRoom, setQrRoom] = useState<Room | null>(null);
 
     const applyFilters = (nextSearch: string, nextStatus: string) => {
         router.get(
@@ -169,6 +172,13 @@ export default function RoomsIndex({ rooms, filters, summary }: RoomsIndexProps)
                                 </td>
                                 <td className="px-5 py-4">
                                     <div className="flex items-center justify-end gap-2">
+                                        <button
+                                            title="QR code"
+                                            onClick={() => setQrRoom(room)}
+                                            className="p-1.5 rounded-md hover:bg-rose-50 text-[#862846]"
+                                        >
+                                            <QrCode className="w-4 h-4" />
+                                        </button>
                                         <Link
                                             href={`/admin/rooms/${room.room_id}/edit`}
                                             className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
@@ -216,7 +226,88 @@ export default function RoomsIndex({ rooms, filters, summary }: RoomsIndexProps)
             </div>
 
             {showAdd && <AddRoomModal onClose={() => setShowAdd(false)} />}
+            {qrRoom && <QrModal room={qrRoom} baseUrl={base_url} onClose={() => setQrRoom(null)} />}
         </AdminLayout>
+    );
+}
+
+function QrModal({ room, baseUrl, onClose }: { room: Room; baseUrl?: string; onClose: () => void }) {
+    const wrapRef = useRef<HTMLDivElement>(null);
+    // Uses APP_URL from the server; falls back to the browser address if it's missing.
+    const url = `${(baseUrl || window.location.origin).replace(/\/$/, '')}/portal/room/${room.room_id}`;
+    const fileName = `qr-${room.room_number.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
+
+    const getDataUrl = () => wrapRef.current?.querySelector('canvas')?.toDataURL('image/png') ?? '';
+
+    const download = () => {
+        const a = document.createElement('a');
+        a.href = getDataUrl();
+        a.download = `${fileName}.png`;
+        a.click();
+    };
+
+    const print = () => {
+        const img = getDataUrl();
+        const w = window.open('', '_blank', 'width=480,height=640');
+        if (!w) return;
+        w.document.write(`<!doctype html><html><head><title>${room.room_number} QR</title>
+<style>
+  body{font-family:Arial,sans-serif;text-align:center;padding:40px;color:#222}
+  h1{margin:0 0 4px;font-size:32px;color:#862846}
+  p{margin:0 0 24px;color:#666;font-size:14px}
+  img{width:320px;height:320px}
+  small{display:block;margin-top:16px;color:#888;font-size:12px}
+</style></head><body>
+  <h1>${room.room_number}</h1>
+  <p>Scan to report an issue, check rent, or view announcements</p>
+  <img src="${img}" />
+  <small>DormEase · A simpler, smarter way to run a dormitory</small>
+  <script>window.onload=function(){window.print();}</script>
+</body></html>`);
+        w.document.close();
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="relative bg-white rounded-2xl w-full max-w-sm p-6 text-center">
+                <button onClick={onClose} aria-label="Close" className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-600">
+                    <X className="w-4 h-4" />
+                </button>
+
+                <p className="text-xs text-rose-500 font-medium uppercase tracking-wide">Room QR Code</p>
+                <h2 className="text-xl font-semibold text-neutral-900 mt-1">{room.room_number}</h2>
+                <p className="text-xs text-neutral-500 mt-1">Tenants scan this to open the room page.</p>
+
+                <div ref={wrapRef} className="mt-5 inline-block rounded-2xl border border-neutral-200 p-3 bg-white">
+                    <QRCodeCanvas
+                        value={url}
+                        size={512}
+                        level="H"
+                        marginSize={1}
+                        fgColor="#4a1226"
+                        style={{ width: 224, height: 224 }}
+                    />
+                </div>
+
+                <p className="mt-3 text-[11px] text-neutral-400 break-all">{url}</p>
+
+                <div className="mt-5 flex gap-3">
+                    <button
+                        onClick={download}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg border border-neutral-300 text-sm text-neutral-700 hover:bg-neutral-50"
+                    >
+                        <Download className="w-4 h-4" /> Download PNG
+                    </button>
+                    <button
+                        onClick={print}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-white text-sm font-medium"
+                        style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                    >
+                        <Printer className="w-4 h-4" /> Print
+                    </button>
+                </div>
+            </div>
+        </div>
     );
 }
 
