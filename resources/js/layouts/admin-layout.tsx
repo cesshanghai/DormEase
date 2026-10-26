@@ -9,7 +9,6 @@ import {
     LayoutDashboard,
     LogOut,
     Megaphone,
-    Settings,
     ShieldCheck,
     User,
     Users,
@@ -281,13 +280,10 @@ function AvatarMenu({ user }: { user?: AuthUser }) {
                     </div>
 
                     <Link href="/settings/profile" onClick={() => setOpen(false)} className={itemClass}>
-                        <User className="w-4 h-4 text-neutral-400" /> Profile
+                        <User className="w-4 h-4 text-neutral-400" /> Profile & settings
                     </Link>
                     <Link href="/settings/password" onClick={() => setOpen(false)} className={itemClass}>
                         <KeyRound className="w-4 h-4 text-neutral-400" /> Change password
-                    </Link>
-                    <Link href="/settings/profile" onClick={() => setOpen(false)} className={itemClass}>
-                        <Settings className="w-4 h-4 text-neutral-400" /> Settings
                     </Link>
 
                     <div className="border-t border-neutral-100">

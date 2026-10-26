@@ -68,7 +68,9 @@ class PaymentController extends Controller
         // so the card always adds up with the rows below it.
         $paidThisPeriod = (clone $base)->where('status', 'paid');
         $collected = (float) (clone $paidThisPeriod)->sum('amount');
-        $paidLate = (clone $paidThisPeriod)->whereColumn('payment_date', '>', 'due_date')->count();
+        $paidLateQuery = (clone $paidThisPeriod)->whereColumn('payment_date', '>', 'due_date');
+        $paidLate = (clone $paidLateQuery)->count();
+        $paidLateAmount = (float) (clone $paidLateQuery)->sum('amount');
         $target = (float) (clone $base)->sum('amount');
 
         // These two are "right now" numbers, so they ignore the month filter:
@@ -101,6 +103,7 @@ class PaymentController extends Controller
                 'overdue_amount' => (float) $late->sum('amount'),
                 'overdue_count' => (clone $late)->distinct()->count('tenant_id'), // residents, not records
                 'paid_late_count' => $paidLate,
+                'paid_late_amount' => $paidLateAmount,
             ],
             'status' => session('status'),
         ]);

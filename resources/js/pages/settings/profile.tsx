@@ -1,120 +1,101 @@
-import { type BreadcrumbItem, type SharedData } from '@/types';
-import { Transition } from '@headlessui/react';
-import { Head, Link, useForm, usePage } from '@inertiajs/react';
+import AccountLayout, { Card, Field, inputClass } from '@/layouts/account-layout';
+import { Head, useForm } from '@inertiajs/react';
+import { Check, LoaderCircle } from 'lucide-react';
 import { FormEventHandler } from 'react';
 
-import DeleteUser from '@/components/delete-user';
-import HeadingSmall from '@/components/heading-small';
-import InputError from '@/components/input-error';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
-import AppLayout from '@/layouts/app-layout';
-import SettingsLayout from '@/layouts/settings/layout';
+interface Props {
+    account: {
+        full_name: string | null;
+        username: string | null;
+        contact_number: string | null;
+        role: string | null;
+    };
+}
 
-const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Profile settings',
-        href: '/settings/profile',
-    },
-];
+const roleLabel: Record<string, string> = {
+    admin: 'Administrator',
+    staff: 'Staff',
+    tenant: 'Tenant',
+};
 
-export default function Profile({ mustVerifyEmail, status }: { mustVerifyEmail: boolean; status?: string }) {
-    const { auth } = usePage<SharedData>().props;
-
-    const { data, setData, patch, errors, processing, recentlySuccessful } = useForm({
-        name: auth.user.name,
-        email: auth.user.email,
+export default function Profile({ account }: Props) {
+    const { data, setData, patch, processing, errors, recentlySuccessful, isDirty } = useForm({
+        full_name: account.full_name ?? '',
+        username: account.username ?? '',
+        contact_number: account.contact_number ?? '',
     });
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
-
-        patch(route('profile.update'));
+        patch('/settings/profile', { preserveScroll: true });
     };
 
     return (
-        <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title="Profile settings" />
+        <AccountLayout>
+            <Head title="Profile" />
 
-            <SettingsLayout>
-                <div className="space-y-6">
-                    <HeadingSmall title="Profile information" description="Update your name and email address" />
-
-                    <form onSubmit={submit} className="space-y-6">
-                        <div className="grid gap-2">
-                            <Label htmlFor="name">Name</Label>
-
-                            <Input
-                                id="name"
-                                className="mt-1 block w-full"
-                                value={data.name}
-                                onChange={(e) => setData('name', e.target.value)}
-                                required
+            <form onSubmit={submit}>
+                <Card title="Personal information" description="This is how you appear in DormEase.">
+                    <div className="space-y-4">
+                        <Field label="Full name" error={errors.full_name}>
+                            <input
+                                value={data.full_name}
+                                onChange={(e) => setData('full_name', e.target.value)}
+                                placeholder="Your full name"
                                 autoComplete="name"
-                                placeholder="Full name"
+                                className={inputClass}
                             />
+                        </Field>
 
-                            <InputError className="mt-2" message={errors.name} />
+                        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                            <Field label="Username" hint="You use this to log in." error={errors.username}>
+                                <input
+                                    value={data.username}
+                                    onChange={(e) => setData('username', e.target.value)}
+                                    placeholder="username"
+                                    autoComplete="username"
+                                    className={inputClass}
+                                />
+                            </Field>
+                            <Field label="Contact number" error={errors.contact_number}>
+                                <input
+                                    value={data.contact_number}
+                                    onChange={(e) => setData('contact_number', e.target.value)}
+                                    placeholder="09171234567"
+                                    inputMode="tel"
+                                    autoComplete="tel"
+                                    className={inputClass}
+                                />
+                            </Field>
                         </div>
 
-                        <div className="grid gap-2">
-                            <Label htmlFor="email">Email address</Label>
-
-                            <Input
-                                id="email"
-                                type="email"
-                                className="mt-1 block w-full"
-                                value={data.email}
-                                onChange={(e) => setData('email', e.target.value)}
-                                required
-                                autoComplete="username"
-                                placeholder="Email address"
+                        <Field label="Account type" hint="Only an administrator can change this.">
+                            <input
+                                value={roleLabel[account.role ?? ''] ?? account.role ?? ''}
+                                disabled
+                                className={`${inputClass} bg-neutral-50 text-neutral-500`}
                             />
+                        </Field>
+                    </div>
 
-                            <InputError className="mt-2" message={errors.email} />
-                        </div>
-
-                        {mustVerifyEmail && auth.user.email_verified_at === null && (
-                            <div>
-                                <p className="mt-2 text-sm text-neutral-800">
-                                    Your email address is unverified.
-                                    <Link
-                                        href={route('verification.send')}
-                                        method="post"
-                                        as="button"
-                                        className="rounded-md text-sm text-neutral-600 underline hover:text-neutral-900 focus:ring-2 focus:ring-offset-2 focus:outline-hidden"
-                                    >
-                                        Click here to re-send the verification email.
-                                    </Link>
-                                </p>
-
-                                {status === 'verification-link-sent' && (
-                                    <div className="mt-2 text-sm font-medium text-green-600">
-                                        A new verification link has been sent to your email address.
-                                    </div>
-                                )}
-                            </div>
+                    <div className="mt-6 flex items-center gap-4 border-t border-neutral-100 pt-5">
+                        <button
+                            type="submit"
+                            disabled={processing || !isDirty}
+                            className="flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
+                            style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                        >
+                            {processing && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                            Save changes
+                        </button>
+                        {recentlySuccessful && (
+                            <span className="flex items-center gap-1.5 text-sm text-emerald-600">
+                                <Check className="h-4 w-4" /> Saved
+                            </span>
                         )}
-
-                        <div className="flex items-center gap-4">
-                            <Button disabled={processing}>Save</Button>
-
-                            <Transition
-                                show={recentlySuccessful}
-                                enter="transition ease-in-out"
-                                enterFrom="opacity-0"
-                                leave="transition ease-in-out"
-                                leaveTo="opacity-0"
-                            >
-                                <p className="text-sm text-neutral-600">Saved</p>
-                            </Transition>
-                        </div>
-                    </form>
-                </div>
-
-                <DeleteUser />
-            </SettingsLayout>
-        </AppLayout>
+                    </div>
+                </Card>
+            </form>
+        </AccountLayout>
     );
 }

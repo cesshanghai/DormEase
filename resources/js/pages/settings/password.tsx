@@ -1,128 +1,107 @@
-import InputError from '@/components/input-error';
-import AppLayout from '@/layouts/app-layout';
-import SettingsLayout from '@/layouts/settings/layout';
-import { type BreadcrumbItem } from '@/types';
-import { Transition } from '@headlessui/react';
+import AccountLayout, { Card, Field, inputClass } from '@/layouts/account-layout';
 import { Head, useForm } from '@inertiajs/react';
-import { FormEventHandler, useRef } from 'react';
+import { Check, Eye, EyeOff, LoaderCircle } from 'lucide-react';
+import { FormEventHandler, useState } from 'react';
 
-import HeadingSmall from '@/components/heading-small';
-import { Button } from '@/components/ui/button';
-import { Input } from '@/components/ui/input';
-import { Label } from '@/components/ui/label';
+function PasswordInput({
+    value,
+    onChange,
+    autoComplete,
+    placeholder,
+}: {
+    value: string;
+    onChange: (v: string) => void;
+    autoComplete: string;
+    placeholder?: string;
+}) {
+    const [show, setShow] = useState(false);
 
-const breadcrumbs: BreadcrumbItem[] = [
-    {
-        title: 'Password settings',
-        href: '/settings/password',
-    },
-];
+    return (
+        <div className="relative">
+            <input
+                type={show ? 'text' : 'password'}
+                value={value}
+                onChange={(e) => onChange(e.target.value)}
+                autoComplete={autoComplete}
+                placeholder={placeholder}
+                className={`${inputClass} pr-10`}
+            />
+            <button
+                type="button"
+                onClick={() => setShow((s) => !s)}
+                aria-label={show ? 'Hide password' : 'Show password'}
+                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600"
+            >
+                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+            </button>
+        </div>
+    );
+}
 
 export default function Password() {
-    const passwordInput = useRef<HTMLInputElement>(null);
-    const currentPasswordInput = useRef<HTMLInputElement>(null);
-
-    const { data, setData, errors, put, reset, processing, recentlySuccessful } = useForm({
+    const { data, setData, put, processing, errors, reset, recentlySuccessful } = useForm({
         current_password: '',
         password: '',
         password_confirmation: '',
     });
 
-    const updatePassword: FormEventHandler = (e) => {
+    const submit: FormEventHandler = (e) => {
         e.preventDefault();
-
-        put(route('password.update'), {
+        put('/settings/password', {
             preserveScroll: true,
             onSuccess: () => reset(),
-            onError: (errors) => {
-                if (errors.password) {
-                    reset('password', 'password_confirmation');
-                    passwordInput.current?.focus();
-                }
-
-                if (errors.current_password) {
-                    reset('current_password');
-                    currentPasswordInput.current?.focus();
-                }
-            },
+            onError: () => reset('password', 'password_confirmation'),
         });
     };
 
+    const ready = data.current_password !== '' && data.password !== '' && data.password_confirmation !== '';
+
     return (
-        <AppLayout breadcrumbs={breadcrumbs}>
-            <Head title="Profile settings" />
+        <AccountLayout>
+            <Head title="Change password" />
 
-            <SettingsLayout>
-                <div className="space-y-6">
-                    <HeadingSmall title="Update password" description="Ensure your account is using a long, random password to stay secure" />
-
-                    <form onSubmit={updatePassword} className="space-y-6">
-                        <div className="grid gap-2">
-                            <Label htmlFor="current_password">Current password</Label>
-
-                            <Input
-                                id="current_password"
-                                ref={currentPasswordInput}
+            <form onSubmit={submit}>
+                <Card title="Change password" description="Choose a new password for your account.">
+                    <div className="space-y-4">
+                        <Field label="Current password" error={errors.current_password}>
+                            <PasswordInput
                                 value={data.current_password}
-                                onChange={(e) => setData('current_password', e.target.value)}
-                                type="password"
-                                className="mt-1 block w-full"
+                                onChange={(v) => setData('current_password', v)}
                                 autoComplete="current-password"
-                                placeholder="Current password"
                             />
+                        </Field>
 
-                            <InputError message={errors.current_password} />
-                        </div>
+                        <Field label="New password" hint="Use at least 8 characters." error={errors.password}>
+                            <PasswordInput value={data.password} onChange={(v) => setData('password', v)} autoComplete="new-password" />
+                        </Field>
 
-                        <div className="grid gap-2">
-                            <Label htmlFor="password">New password</Label>
-
-                            <Input
-                                id="password"
-                                ref={passwordInput}
-                                value={data.password}
-                                onChange={(e) => setData('password', e.target.value)}
-                                type="password"
-                                className="mt-1 block w-full"
-                                autoComplete="new-password"
-                                placeholder="New password"
-                            />
-
-                            <InputError message={errors.password} />
-                        </div>
-
-                        <div className="grid gap-2">
-                            <Label htmlFor="password_confirmation">Confirm password</Label>
-
-                            <Input
-                                id="password_confirmation"
+                        <Field label="Confirm new password" error={errors.password_confirmation}>
+                            <PasswordInput
                                 value={data.password_confirmation}
-                                onChange={(e) => setData('password_confirmation', e.target.value)}
-                                type="password"
-                                className="mt-1 block w-full"
+                                onChange={(v) => setData('password_confirmation', v)}
                                 autoComplete="new-password"
-                                placeholder="Confirm password"
                             />
+                        </Field>
+                    </div>
 
-                            <InputError message={errors.password_confirmation} />
-                        </div>
-
-                        <div className="flex items-center gap-4">
-                            <Button disabled={processing}>Save password</Button>
-
-                            <Transition
-                                show={recentlySuccessful}
-                                enter="transition ease-in-out"
-                                enterFrom="opacity-0"
-                                leave="transition ease-in-out"
-                                leaveTo="opacity-0"
-                            >
-                                <p className="text-sm text-neutral-600">Saved</p>
-                            </Transition>
-                        </div>
-                    </form>
-                </div>
-            </SettingsLayout>
-        </AppLayout>
+                    <div className="mt-6 flex items-center gap-4 border-t border-neutral-100 pt-5">
+                        <button
+                            type="submit"
+                            disabled={processing || !ready}
+                            className="flex items-center gap-2 rounded-lg px-5 py-2.5 text-sm font-medium text-white disabled:opacity-50"
+                            style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                        >
+                            {processing && <LoaderCircle className="h-4 w-4 animate-spin" />}
+                            Update password
+                        </button>
+                        {recentlySuccessful && (
+                            <span className="flex items-center gap-1.5 text-sm text-emerald-600">
+                                <Check className="h-4 w-4" /> Password updated
+                            </span>
+                        )}
+                    </div>
+                </Card>
+            </form>
+        </AccountLayout>
     );
 }

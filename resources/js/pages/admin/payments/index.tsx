@@ -63,6 +63,7 @@ interface Props {
         overdue_amount: number;
         overdue_count: number;
         paid_late_count?: number;
+        paid_late_amount?: number;
     };
     status?: string | null;
 }
@@ -173,16 +174,18 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                     </span>
                 </div>
                 <div className="bg-white rounded-xl border border-neutral-200 p-5">
-                    <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Late Accounts</p>
-                    <p className="text-2xl font-semibold text-neutral-900">{money(summary.overdue_amount)}</p>
-                    <span className="inline-block mt-2 text-xs px-2 py-1 rounded-full bg-rose-50 text-rose-600">
-                        ● {summary.overdue_count} residents past due
-                    </span>
-                    {(summary.paid_late_count ?? 0) > 0 && (
-                        <p className="mt-1.5 text-[11px] text-amber-600">
-                            {summary.paid_late_count} paid late this period
-                        </p>
-                    )}
+                    <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Late Payments</p>
+                    <p className="text-2xl font-semibold text-neutral-900">
+                        {money(summary.overdue_amount + (summary.paid_late_amount ?? 0))}
+                    </p>
+                    <div className="mt-2 flex flex-wrap gap-1.5">
+                        <span className="inline-block text-xs px-2 py-1 rounded-full bg-rose-50 text-rose-600">
+                            ● {summary.overdue_count} unpaid past due{summary.overdue_amount > 0 ? ` · ${money(summary.overdue_amount)}` : ''}
+                        </span>
+                        <span className="inline-block text-xs px-2 py-1 rounded-full bg-amber-50 text-amber-600">
+                            ● {summary.paid_late_count ?? 0} paid late{(summary.paid_late_amount ?? 0) > 0 ? ` · ${money(summary.paid_late_amount ?? 0)}` : ''}
+                        </span>
+                    </div>
                 </div>
                 <div className="bg-white rounded-xl border border-neutral-200 p-5">
                     <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Billing Period</p>

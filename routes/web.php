@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\Admin\ActivityController;
 use App\Http\Controllers\Admin\AnnouncementController;
 use App\Http\Controllers\Admin\DashboardController;
 use App\Http\Controllers\Admin\MaintenanceController;
@@ -34,6 +35,9 @@ Route::middleware(['auth', 'role:admin,staff'])->prefix('admin')->name('admin.')
 
     // Bell menu in the top bar
     Route::get('notifications', [NotificationController::class, 'index'])->name('notifications');
+
+    // "Recent Operational Activity" feed on the dashboard
+    Route::get('activity', [ActivityController::class, 'index'])->name('activity');
 
     Route::resource('rooms', RoomController::class)->parameters(['rooms' => 'room']);
 
