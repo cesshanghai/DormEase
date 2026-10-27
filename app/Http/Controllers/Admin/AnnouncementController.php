@@ -20,7 +20,7 @@ class AnnouncementController extends Controller
 
         return Inertia::render('admin/announcements/index', [
             'announcements' => $announcements,
-            'residentCount' => TenantProfile::where('status', 'active')->count(),
+            'tenantCount' => TenantProfile::where('status', 'active')->count(),
             'postedToday' => $announcements->filter(fn ($a) => $a->posted_at->isToday())->count(),
             'status' => $request->session()->get('status'),
         ]);
@@ -56,6 +56,7 @@ class AnnouncementController extends Controller
         return $request->validate([
             'title' => 'required|string|max:255',
             'message' => 'required|string|max:5000',
+            'audience' => 'required|in:public,tenants,guests',
         ]);
     }
 }

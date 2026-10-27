@@ -80,6 +80,7 @@ class DashboardController extends Controller
     private function announcements(): array
     {
         return Announcement::query()
+            ->forTenants()
             ->orderByDesc('posted_at')
             ->take(5)
             ->get()

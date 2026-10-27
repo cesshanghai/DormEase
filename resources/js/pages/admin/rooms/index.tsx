@@ -1,6 +1,6 @@
 import AdminLayout from '@/layouts/admin-layout';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Download, Pencil, Plus, Printer, QrCode, Search, Trash2, X } from 'lucide-react';
+import { AlertCircle, Download, Pencil, Plus, Printer, QrCode, Search, Trash2, X } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { FormEventHandler, useRef, useState } from 'react';
 
@@ -51,6 +51,7 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
     const [status, setStatus] = useState(filters.status ?? 'all');
     const [showAdd, setShowAdd] = useState(false);
     const [qrRoom, setQrRoom] = useState<Room | null>(null);
+    const [deleting, setDeleting] = useState<Room | null>(null);
 
     const applyFilters = (nextSearch: string, nextStatus: string) => {
         router.get(
@@ -58,12 +59,6 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
             { search: nextSearch || undefined, status: nextStatus !== 'all' ? nextStatus : undefined },
             { preserveState: true, replace: true },
         );
-    };
-
-    const deleteRoom = (room: Room) => {
-        if (confirm(`Delete room ${room.room_number}? This cannot be undone.`)) {
-            router.delete(`/admin/rooms/${room.room_id}`);
-        }
     };
 
     return (
@@ -181,12 +176,14 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
                                         </button>
                                         <Link
                                             href={`/admin/rooms/${room.room_id}/edit`}
+                                            title="Edit"
                                             className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
                                         >
                                             <Pencil className="w-4 h-4" />
                                         </Link>
                                         <button
-                                            onClick={() => deleteRoom(room)}
+                                            title="Delete"
+                                            onClick={() => setDeleting(room)}
                                             className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
                                         >
                                             <Trash2 className="w-4 h-4" />
@@ -227,7 +224,101 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
 
             {showAdd && <AddRoomModal onClose={() => setShowAdd(false)} />}
             {qrRoom && <QrModal room={qrRoom} baseUrl={base_url} onClose={() => setQrRoom(null)} />}
+            {deleting && <DeleteRoomModal room={deleting} onClose={() => setDeleting(null)} />}
         </AdminLayout>
+    );
+}
+
+function DeleteRoomModal({ room, onClose }: { room: Room; onClose: () => void }) {
+    const [processing, setProcessing] = useState(false);
+    const hasTenants = room.tenants_count > 0 || room.tenants.length > 0;
+    const count = Math.max(room.tenants_count, room.tenants.length);
+
+    const confirmDelete = () => {
+        router.delete(`/admin/rooms/${room.room_id}`, {
+            preserveScroll: true,
+            onStart: () => setProcessing(true),
+            onFinish: () => setProcessing(false),
+            onSuccess: () => onClose(),
+        });
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="relative bg-white rounded-2xl w-full max-w-sm p-6 text-center">
+                <button onClick={onClose} aria-label="Close" className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-600">
+                    <X className="w-4 h-4" />
+                </button>
+
+                <div className={`w-14 h-14 rounded-full flex items-center justify-center mx-auto mb-4 ${hasTenants ? 'bg-amber-50' : 'bg-rose-50'}`}>
+                    <div
+                        className={`w-8 h-8 rounded-full text-white flex items-center justify-center ${hasTenants ? 'bg-amber-500' : 'bg-red-600'}`}
+                    >
+                        <AlertCircle className="w-5 h-5" />
+                    </div>
+                </div>
+
+                {hasTenants ? (
+                    <>
+                        <h2 className="text-base font-semibold text-neutral-900 mb-2">Can't delete {room.room_number} yet</h2>
+                        <p className="text-sm text-neutral-500 mb-3">
+                            {count} tenant{count > 1 ? 's are' : ' is'} still assigned to this room:
+                        </p>
+                        <ul className="rounded-lg border border-neutral-200 bg-neutral-50 p-3 mb-3 text-left text-sm text-neutral-700 space-y-1">
+                            {room.tenants.slice(0, 4).map((t) => (
+                                <li key={t.tenant_id}>
+                                    {t.user.full_name}
+                                    {t.bed_number ? <span className="text-neutral-400"> · Bed {t.bed_number}</span> : null}
+                                </li>
+                            ))}
+                            {room.tenants.length > 4 && <li className="text-neutral-400">+{room.tenants.length - 4} more</li>}
+                        </ul>
+                        <p className="text-sm text-neutral-500 mb-6">
+                            Move them to another room (Tenants → Edit) first, then you can delete this room.
+                        </p>
+                        <div className="flex gap-3">
+                            <button
+                                onClick={onClose}
+                                className="flex-1 py-2.5 rounded-lg bg-neutral-100 text-sm font-medium text-neutral-700 hover:bg-neutral-200"
+                            >
+                                Close
+                            </button>
+                            <Link
+                                href="/admin/tenants"
+                                className="flex-1 flex items-center justify-center py-2.5 rounded-lg text-white text-sm font-medium"
+                                style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                            >
+                                Go to Tenants
+                            </Link>
+                        </div>
+                    </>
+                ) : (
+                    <>
+                        <h2 className="text-base font-semibold text-neutral-900 mb-2">Delete {room.room_number}?</h2>
+                        <p className="text-sm text-neutral-500 mb-6">
+                            This will permanently remove the room and its {room.capacity} bed space{room.capacity > 1 ? 's' : ''} from your
+                            inventory. Any printed QR code for this room will stop working. This cannot be undone.
+                        </p>
+                        <div className="flex gap-3">
+                            <button
+                                onClick={onClose}
+                                className="flex-1 py-2.5 rounded-lg bg-neutral-100 text-sm font-medium text-neutral-700 hover:bg-neutral-200"
+                            >
+                                Cancel
+                            </button>
+                            <button
+                                onClick={confirmDelete}
+                                disabled={processing}
+                                className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-red-700 text-white text-sm font-medium hover:bg-red-800 disabled:opacity-60"
+                            >
+                                <Trash2 className="w-4 h-4" />
+                                {processing ? 'Deleting...' : 'Delete'}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
     );
 }
 

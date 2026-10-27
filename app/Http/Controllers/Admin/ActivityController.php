@@ -24,7 +24,7 @@ class ActivityController extends Controller
         // Verified / recorded payments
         Payment::with($with)->where('status', 'paid')->latest('payment_id')->limit(6)->get()
             ->each(function ($p) use ($items) {
-                $name = $p->tenant?->user?->full_name ?? 'a resident';
+                $name = $p->tenant?->user?->full_name ?? 'a tenant';
                 $room = $p->tenant?->room?->room_number ?? '—';
                 $lateFee = (float) ($p->late_fee ?? 0);
 
@@ -43,7 +43,7 @@ class ActivityController extends Controller
         Payment::with($with)->where('status', 'pending')->whereNotNull('proof_image_url')
             ->latest('payment_id')->limit(4)->get()
             ->each(function ($p) use ($items) {
-                $name = $p->tenant?->user?->full_name ?? 'a resident';
+                $name = $p->tenant?->user?->full_name ?? 'a tenant';
                 $room = $p->tenant?->room?->room_number ?? '—';
 
                 $items->push([
@@ -94,7 +94,7 @@ class ActivityController extends Controller
         TenantProfile::with(['user:user_id,full_name', 'room:room_id,room_number'])
             ->whereNotNull('room_id')->latest('tenant_id')->limit(5)->get()
             ->each(function ($t) use ($items) {
-                $name = $t->user?->full_name ?? 'A resident';
+                $name = $t->user?->full_name ?? 'A tenant';
                 $room = $t->room?->room_number ?? '—';
                 $bed = $t->bed_number ? " (Bed {$t->bed_number})" : '';
 

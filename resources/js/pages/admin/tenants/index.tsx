@@ -201,7 +201,7 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
                 style={{ background: 'linear-gradient(120deg, #4a1226 0%, #862846 100%)' }}
             >
                 <div>
-                    <p className="text-xs text-white/60 uppercase tracking-wide mb-2">Residential Inventory</p>
+                    <p className="text-xs text-white/60 uppercase tracking-wide mb-2">Tenant Inventory</p>
                     <h1 className="text-2xl font-semibold mb-1">Tenants Management</h1>
                     <p className="text-white/70 text-sm max-w-sm">
                         Manage boarder accounts, room placements, and emergency contacts.

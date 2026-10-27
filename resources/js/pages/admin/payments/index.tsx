@@ -139,10 +139,10 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                 style={{ background: 'linear-gradient(120deg, #4a1226 0%, #862846 100%)' }}
             >
                 <div>
-                    <p className="text-xs text-white/60 uppercase tracking-wide mb-2">Residential Inventory</p>
+                    <p className="text-xs text-white/60 uppercase tracking-wide mb-2">Tenant Inventory</p>
                     <h1 className="text-2xl font-semibold mb-1">Payments Management</h1>
                     <p className="text-white/70 text-sm max-w-sm">
-                        Track boarder rental collections, verify payment receipts, and reconcile accounts.
+                        Track tenant rental collections, verify payment receipts, and reconcile accounts.
                     </p>
                 </div>
                 <button
@@ -201,7 +201,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                         value={search}
                         onChange={(e) => setSearch(e.target.value)}
                         onKeyDown={(e) => e.key === 'Enter' && applyFilters(search, statusFilter, month)}
-                        placeholder="Search by resident or room..."
+                        placeholder="Search by tenant or room..."
                         className="w-full pl-9 pr-3 py-2 rounded-lg border border-neutral-300 bg-white text-sm focus:outline-none focus:ring-2 focus:ring-[#862846]"
                     />
                 </div>
@@ -236,7 +236,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                 <table className="w-full text-sm">
                     <thead>
                         <tr className="text-left text-xs text-neutral-400 uppercase tracking-wide bg-neutral-50">
-                            <th className="px-5 py-3 font-medium">Residents</th>
+                            <th className="px-5 py-3 font-medium">Tenants</th>
                             <th className="px-5 py-3 font-medium">Room</th>
                             <th className="px-5 py-3 font-medium">Amount</th>
                             <th className="px-5 py-3 font-medium">Method</th>
@@ -634,9 +634,9 @@ function PaymentFormModal({
             }
         >
             <form id={FORM_ID} onSubmit={submit} className="space-y-6">
-                {/* 1. Resident */}
+                {/* 1. Tenant */}
                 <section>
-                    <SectionTitle>Resident</SectionTitle>
+                    <SectionTitle>Tenant</SectionTitle>
                     {isEdit && payment ? (
                         <div className="flex items-center gap-3 rounded-lg border border-neutral-200 bg-neutral-50 p-3">
                             <div className="flex h-9 w-9 items-center justify-center rounded-full bg-rose-100 text-xs font-semibold text-[#862846]">
@@ -654,7 +654,7 @@ function PaymentFormModal({
                         <div className="space-y-3">
                             <div className="grid grid-cols-3 gap-3">
                                 <div className="col-span-2">
-                                    <Field label="Resident *" error={errors.tenant_id}>
+                                    <Field label="Tenant *" error={errors.tenant_id}>
                                         <select
                                             value={data.tenant_id}
                                             onChange={(e) => {
@@ -663,7 +663,7 @@ function PaymentFormModal({
                                             }}
                                             className={inputCls}
                                         >
-                                            <option value="">Select resident</option>
+                                            <option value="">Select tenant</option>
                                             {tenants.map((t) => (
                                                 <option key={t.tenant_id} value={t.tenant_id}>
                                                     {t.name}
@@ -807,7 +807,7 @@ function ReminderModal({ payment, onClose }: { payment: Payment; onClose: () => 
                 <div className="flex items-start justify-between mb-4">
                     <div>
                         <h2 className="text-lg font-semibold text-neutral-900">Send Payment Reminder</h2>
-                        <p className="text-xs text-neutral-400 uppercase tracking-wide">DormEase Resident Communications</p>
+                        <p className="text-xs text-neutral-400 uppercase tracking-wide">DormEase Tenant Communications</p>
                     </div>
                     <button onClick={onClose} className="text-neutral-400 hover:text-neutral-600">
                         <X className="w-4 h-4" />
@@ -816,7 +816,7 @@ function ReminderModal({ payment, onClose }: { payment: Payment; onClose: () => 
 
                 <div className="rounded-lg border border-neutral-200 p-3 text-sm mb-4">
                     <div className="flex justify-between mb-1">
-                        <span className="text-neutral-500">Resident: {payment.tenant.user.full_name}</span>
+                        <span className="text-neutral-500">Tenant: {payment.tenant.user.full_name}</span>
                         <span className="text-neutral-500">Room: {payment.tenant.room?.room_number ?? '—'}</span>
                     </div>
                     <div className="flex justify-between items-center mt-2">
@@ -886,7 +886,7 @@ function RejectModal({ payment, onClose }: { payment: Payment; onClose: () => vo
 
                 <div className="flex items-start gap-2 rounded-lg bg-rose-50 border border-rose-100 p-3 text-xs text-rose-700 my-4">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    The resident will be notified to resubmit a valid proof of payment. This does not delete the payment record.
+                    
                 </div>
 
                 <form onSubmit={submit}>
@@ -970,7 +970,7 @@ function VerifyModal({ payment, onClose }: { payment: Payment; onClose: () => vo
 
                 <div className="flex items-start gap-2 rounded-lg bg-emerald-50 border border-emerald-100 p-3 text-xs text-emerald-700 mb-5 text-left">
                     <CheckCircle2 className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    This will mark the payment as Paid and update the resident's rent status.
+                    
                 </div>
 
                 <div className="flex gap-3">
@@ -1011,7 +1011,7 @@ function ProofModal({ payment, onClose, onReject }: { payment: Payment; onClose:
                 <div className="flex items-start justify-between mb-4">
                     <div>
                         <h2 className="text-base font-semibold text-neutral-900">Proof of Payment — {payment.tenant.user.full_name}</h2>
-                        <p className="text-xs text-neutral-400">Resident Portal</p>
+                        <p className="text-xs text-neutral-400">Tenant Portal</p>
                     </div>
                     <button onClick={onClose} className="text-neutral-400 hover:text-neutral-600">
                         <X className="w-4 h-4" />
@@ -1025,7 +1025,7 @@ function ProofModal({ payment, onClose, onReject }: { payment: Payment; onClose:
                 <p className="text-xs text-neutral-400 uppercase tracking-wide mb-2">Transaction Breakdown</p>
                 <div className="grid grid-cols-2 gap-3 text-sm mb-4">
                     <div>
-                        <p className="text-xs text-neutral-400">Resident</p>
+                        <p className="text-xs text-neutral-400">Tenant</p>
                         <p className="text-neutral-800">
                             {payment.tenant.user.full_name} — Room {payment.tenant.room?.room_number ?? '—'}
                         </p>
@@ -1070,7 +1070,7 @@ function ProofModal({ payment, onClose, onReject }: { payment: Payment; onClose:
 
 /* ---------------- Delete Payment ---------------- */
 
-const deleteReasons = ['Accidental duplicate entry', 'Incorrect amount recorded', 'Wrong resident selected', 'Other'];
+const deleteReasons = ['Accidental duplicate entry', 'Incorrect amount recorded', 'Wrong tenant selected', 'Other'];
 
 function DeleteModal({ payment, onClose }: { payment: Payment; onClose: () => void }) {
     const [reason, setReason] = useState(deleteReasons[0]);

@@ -101,7 +101,7 @@ class PaymentController extends Controller
                 'pending_verification' => (float) $pending->sum('amount'),
                 'pending_count' => $pending->count(),
                 'overdue_amount' => (float) $late->sum('amount'),
-                'overdue_count' => (clone $late)->distinct()->count('tenant_id'), // residents, not records
+                'overdue_count' => (clone $late)->distinct()->count('tenant_id'), 
                 'paid_late_count' => $paidLate,
                 'paid_late_amount' => $paidLateAmount,
             ],

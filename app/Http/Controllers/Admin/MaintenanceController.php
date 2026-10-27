@@ -61,7 +61,7 @@ class MaintenanceController extends Controller
                 'room_number' => $r->room_number,
                 'tenants' => ($tenantsByRoom[$r->room_id] ?? collect())->map(fn ($t) => [
                     'tenant_id' => $t->tenant_id,
-                    'name' => $t->user->full_name ?? 'Resident',
+                    'name' => $t->user->full_name ?? 'Tenant',
                 ])->values(),
             ]);
 

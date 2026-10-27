@@ -83,7 +83,7 @@ export default function StaffIndex({ staff, positions, filters, counts, status, 
                 style={{ background: 'linear-gradient(120deg, #4a1226 0%, #862846 100%)' }}
             >
                 <div>
-                    <p className="text-xs text-white/60 uppercase tracking-wide mb-2">Residential Inventory</p>
+                    <p className="text-xs text-white/60 uppercase tracking-wide mb-2">Tenant Inventory</p>
                     <h1 className="text-2xl font-semibold mb-1">Staff</h1>
                     <p className="text-white/70 text-sm max-w-sm">Manage staff accounts who help run day-to-day dorm operations.</p>
                 </div>

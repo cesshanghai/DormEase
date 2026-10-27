@@ -23,7 +23,7 @@ class NotificationController extends Controller
         // Payments waiting for verification
         Payment::with($with)->where('status', 'pending')->latest('payment_id')->limit(10)->get()
             ->each(function ($p) use ($items) {
-                $name = $p->tenant?->user?->full_name ?? 'a resident';
+                $name = $p->tenant?->user?->full_name ?? 'a tenant';
                 $room = $p->tenant?->room?->room_number ?? '—';
 
                 $items->push([
@@ -39,7 +39,7 @@ class NotificationController extends Controller
         // Overdue rent
         Payment::with($with)->where('status', 'overdue')->latest('payment_id')->limit(10)->get()
             ->each(function ($p) use ($items) {
-                $name = $p->tenant?->user?->full_name ?? 'a resident';
+                $name = $p->tenant?->user?->full_name ?? 'a tenant';
                 $room = $p->tenant?->room?->room_number ?? '—';
                 $due = Carbon::parse($p->due_date);
 
