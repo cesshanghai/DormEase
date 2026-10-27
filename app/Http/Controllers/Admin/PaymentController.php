@@ -149,7 +149,7 @@ class PaymentController extends Controller
         // The tenant's own signature (saved from their dashboard) is never overwritten here.
         if ($request->hasFile('receipt')) {
             $path = $request->file('receipt')->store('payment-proofs', 'public');
-            $values['proof_image_url'] = Storage::disk('public')->url($path);
+            $values['proof_image_url'] = asset('storage/' . $path);
         }
 
         // Settle the unpaid bill for the DUE month if there is one, otherwise create a new record.
