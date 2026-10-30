@@ -13,6 +13,7 @@ import {
     LoaderCircle,
     ShieldCheck,
     Sparkles,
+    Wand2,
     Zap,
 } from 'lucide-react';
 import { FormEventHandler, useEffect, useRef, useState } from 'react';
@@ -39,10 +40,70 @@ const categoryIcon: Record<string, typeof Droplet> = {
 
 const MAX_DESC = 300;
 
+/* ---------------------------------------------------------------------
+   Auto-detect the category from the description.
+   Each keyword is matched at the START of a word, so "leak" also matches
+   "leaks" / "leaking", and "light" matches "lights" (but not "flight").
+   English and Tagalog words are both included. Add more words any time.
+   --------------------------------------------------------------------- */
+const CATEGORY_KEYWORDS: Record<string, string[]> = {
+    Plumbing: [
+        'plumb', 'faucet', 'leak', 'drip', 'pipe', 'toilet', 'flush', 'clog', 'drain', 'shower', 'sink', 'bidet',
+        'water', 'tap', 'heater', 'sewer', 'overflow', 'flood', 'gripo', 'tulo', 'barado', 'inidoro', 'tubig', 'lababo',
+    ],
+    Electrical: [
+        'electric', 'light', 'bulb', 'outlet', 'socket', 'switch', 'wiring', 'wire', 'power', 'breaker', 'fuse', 'spark',
+        'short circuit', 'plug', 'extension', 'charger', 'aircon', 'air con', 'fan', 'blackout', 'brownout', 'voltage',
+        'ilaw', 'kuryente', 'saksakan', 'kable', 'bentilador',
+    ],
+    Furniture: [
+        'furniture', 'bed', 'mattress', 'chair', 'table', 'desk', 'cabinet', 'closet', 'wardrobe', 'drawer', 'shelf',
+        'door', 'window', 'lock', 'hinge', 'knob', 'handle', 'curtain', 'broken', 'kama', 'kutson', 'upuan', 'mesa',
+        'aparador', 'kabinet', 'pinto', 'bintana', 'kandado',
+    ],
+    Cleaning: [
+        'clean', 'dirty', 'dirt', 'trash', 'garbage', 'rubbish', 'cockroach', 'roach', 'ant', 'rat', 'mice', 'mouse',
+        'pest', 'insect', 'bug', 'mold', 'mould', 'smell', 'odor', 'odour', 'stink', 'stain', 'dust', 'sweep', 'mop',
+        'basura', 'ipis', 'daga', 'langgam', 'surot', 'marumi', 'mabaho', 'amoy', 'linis', 'alikabok',
+    ],
+};
+
+const escapeRegex = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+function detectCategory(text: string, available: string[]): string | null {
+    const lower = text.toLowerCase();
+    if (!lower.trim()) return null;
+
+    let best: string | null = null;
+    let bestScore = 0;
+
+    for (const category of available) {
+        const words = CATEGORY_KEYWORDS[category];
+        if (!words) continue;
+
+        let score = 0;
+        for (const w of words) {
+            if (new RegExp(`(^|[^a-z0-9])${escapeRegex(w)}`, 'i').test(lower)) score++;
+        }
+        if (score > bestScore) {
+            best = category;
+            bestScore = score;
+        }
+    }
+
+    return best;
+}
+
+// The room value may already read "Room 1", so avoid showing "Room Room 1".
+const roomLabel = (room: string) => (/^room\b/i.test(room.trim()) ? room.trim() : `Room ${room}`);
+
 export default function ReportIssue({ room, categories, submitted }: Props) {
     const [step, setStep] = useState(1);
     const [preview, setPreview] = useState<string | null>(null);
     const [localError, setLocalError] = useState('');
+    // true once the tenant taps a category themselves; auto-detect then stays out of the way
+    const [manualCategory, setManualCategory] = useState(false);
+    const [autoDetected, setAutoDetected] = useState(false);
     const cameraRef = useRef<HTMLInputElement>(null);
     const galleryRef = useRef<HTMLInputElement>(null);
 
@@ -75,6 +136,27 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
         setStep(2);
     };
 
+    const onDescriptionChange = (value: string) => {
+        const description = value.slice(0, MAX_DESC);
+
+        if (manualCategory) {
+            setData('description', description);
+            return;
+        }
+
+        const detected = detectCategory(description, categories);
+        setData((d) => ({ ...d, description, category: detected ?? '' }));
+        setAutoDetected(!!detected);
+        if (detected) setLocalError('');
+    };
+
+    const chooseCategory = (c: string) => {
+        setManualCategory(true);
+        setAutoDetected(false);
+        setData('category', c);
+        setLocalError('');
+    };
+
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
         if (!data.category) return setLocalError('Please choose a category.');
@@ -86,6 +168,8 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                 reset();
                 setPreview(null);
                 setStep(1);
+                setManualCategory(false);
+                setAutoDetected(false);
             },
         });
     };
@@ -156,7 +240,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                         </ol>
                     </div>
                     <div className="rounded-xl bg-rose-500/10 border border-rose-500/20 p-4 text-sm">
-                        <p className="font-medium mb-1 text-rose-200">{room ? `Room ${room}` : 'No room assigned'}</p>
+                        <p className="font-medium mb-1 text-rose-200">{room ? roomLabel(room) : 'No room assigned'}</p>
                         <p className="text-white/60 leading-relaxed">Our maintenance team will review your report and assign someone.</p>
                     </div>
                 </div>
@@ -201,7 +285,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                 <div className="mt-6 rounded-2xl border border-neutral-200 p-4 space-y-4 text-sm">
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">Room</span>
-                                        <span className="font-semibold text-gray-900">Room {submitted.room}</span>
+                                        <span className="font-semibold text-gray-900">{roomLabel(submitted.room)}</span>
                                     </div>
                                     <div className="flex justify-between">
                                         <span className="text-gray-500">Category</span>
@@ -245,7 +329,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                     <div>
                                         <p className="text-[9px] tracking-wide uppercase text-white/60">Residence context</p>
                                         <p className="text-sm font-semibold">
-                                            {room ? `Reporting issue for Room ${room}` : 'No room assigned yet'}
+                                            {room ? `Reporting issue for ${roomLabel(room)}` : 'No room assigned yet'}
                                         </p>
                                     </div>
                                 </div>
@@ -357,9 +441,16 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
 
                                                 <hr className="my-5 border-neutral-200" />
 
-                                                <p className="flex items-center gap-1.5 text-sm font-semibold text-gray-800">
-                                                    <Sparkles className="w-4 h-4 text-[#9d234d]" /> What does this look like?
-                                                </p>
+                                                <div className="flex items-center justify-between">
+                                                    <p className="flex items-center gap-1.5 text-sm font-semibold text-gray-800">
+                                                        <Sparkles className="w-4 h-4 text-[#9d234d]" /> What does this look like?
+                                                    </p>
+                                                    {autoDetected && data.category && (
+                                                        <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-rose-100 text-[#9d234d]">
+                                                            <Wand2 className="w-3 h-3" /> Auto-detected
+                                                        </span>
+                                                    )}
+                                                </div>
                                                 <div className="mt-3 grid grid-cols-2 gap-2">
                                                     {categories.map((c) => {
                                                         const Icon = categoryIcon[c] ?? Sparkles;
@@ -368,8 +459,8 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                             <button
                                                                 key={c}
                                                                 type="button"
-                                                                onClick={() => setData('category', c)}
-                                                                className={`flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium ${
+                                                                onClick={() => chooseCategory(c)}
+                                                                className={`flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition ${
                                                                     selected ? 'bg-[#862846] text-white' : 'bg-neutral-100 text-gray-600'
                                                                 }`}
                                                             >
@@ -384,19 +475,24 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                     <label htmlFor="desc" className="text-sm font-semibold text-gray-800">
                                                         Description (Optional)
                                                     </label>
-                                                    <span className="text-[11px] text-gray-400">Room {room}</span>
+                                                    <span className="text-[11px] text-gray-400">{roomLabel(room)}</span>
                                                 </div>
                                                 <textarea
                                                     id="desc"
                                                     value={data.description}
-                                                    onChange={(e) => setData('description', e.target.value.slice(0, MAX_DESC))}
+                                                    onChange={(e) => onDescriptionChange(e.target.value)}
                                                     rows={4}
                                                     placeholder="e.g. The bathroom faucet is continuously dripping and won't turn off tightly."
                                                     className="mt-2 w-full rounded-xl bg-neutral-100 border border-transparent px-4 py-3 text-sm focus:bg-white focus:outline-none focus:border-[#9d234d]"
                                                 />
-                                                <p className="text-right text-[11px] text-gray-400">
-                                                    {data.description.length} / {MAX_DESC}
-                                                </p>
+                                                <div className="flex items-start justify-between gap-3">
+                                                    <p className="text-[11px] text-gray-400">
+                                                        Tip: type the problem and we'll pick the category for you. You can still change it.
+                                                    </p>
+                                                    <p className="shrink-0 text-right text-[11px] text-gray-400">
+                                                        {data.description.length} / {MAX_DESC}
+                                                    </p>
+                                                </div>
                                             </div>
                                         )}
 

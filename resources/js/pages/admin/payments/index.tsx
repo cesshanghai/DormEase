@@ -65,6 +65,7 @@ interface Props {
         paid_late_count?: number;
         paid_late_amount?: number;
     };
+    authorizedSignature?: string | null;
     status?: string | null;
 }
 
@@ -105,7 +106,7 @@ type ModalState =
     | { type: 'receipt'; payment: Payment }
     | null;
 
-export default function PaymentsIndex({ payments, tenants, filters, currentMonth, summary, status }: Props) {
+export default function PaymentsIndex({ payments, tenants, filters, currentMonth, summary, authorizedSignature, status }: Props) {
     const [search, setSearch] = useState(filters.search ?? '');
     const [statusFilter, setStatusFilter] = useState(filters.status ?? 'all');
     const [month, setMonth] = useState(currentMonth);
@@ -124,7 +125,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
     useEffect(() => {
         const id = setInterval(() => {
             if (document.visibilityState === 'visible') {
-                router.reload({ only: ['payments', 'summary'] });
+                router.reload({ only: ['payments', 'summary', 'authorizedSignature'] });
             }
         }, 10000);
         return () => clearInterval(id);
@@ -416,6 +417,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
             {modal?.type === 'receipt' && (
                 <ReceiptModal
                     payment={payments.data.find((x) => x.payment_id === modal.payment.payment_id) ?? modal.payment}
+                    signature={authorizedSignature ?? null}
                     onClose={() => setModal(null)}
                 />
             )}
@@ -1163,14 +1165,15 @@ const BUSINESS = {
     address: 'San Vicente, Urdaneta City, Pangasinan',
     owner: 'CONCHITA C. NARCISO - Prop.',
     tin: '297-740-608-000',
-    signatory: 'Rischiadel Quijom ',
+    // Printed name under the authorized signature (the signature itself is set in Admin > Settings).
+    signatory: 'Rischiadel Quijom',
 };
 
 // Your last paper receipt was No. 0580, so the first generated one is 0581.
 const RECEIPT_OFFSET = 580;
 const receiptNo = (id: number) => String(RECEIPT_OFFSET + id).padStart(4, '0');
 
-function ReceiptModal({ payment, onClose }: { payment: Payment; onClose: () => void }) {
+function ReceiptModal({ payment, signature, onClose }: { payment: Payment; signature: string | null; onClose: () => void }) {
     const date = new Date(payment.payment_date ?? payment.due_date).toLocaleDateString('en-US', {
         month: 'long',
         day: '2-digit',
@@ -1247,18 +1250,28 @@ function ReceiptModal({ payment, onClose }: { payment: Payment; onClose: () => v
                         </div>
                     </div>
 
-                    <div className="mt-8 flex items-end justify-between gap-4">
-                        <div className="text-center w-40">
-                            <div className="h-12 flex items-end justify-center">
+                    {/* Signatures: tenant (left) and fixed authorized signature (right) */}
+                    <div className="mt-8 grid grid-cols-2 gap-6">
+                        <div className="text-center">
+                            <div className="h-14 flex items-end justify-center">
                                 {payment.tenant_signature && (
-                                    <img src={payment.tenant_signature} alt="Tenant signature" className="max-h-12 object-contain" />
+                                    <img src={payment.tenant_signature} alt="Tenant signature" className="max-h-14 object-contain" />
                                 )}
                             </div>
-                            <p className="border-t border-neutral-700 text-xs text-neutral-600 mt-0.5 pt-0.5">Tenant Signature</p>
+                            <p className="border-t border-neutral-700 mt-0.5 pt-0.5 text-sm font-semibold uppercase text-neutral-900">
+                                {payment.tenant.user.full_name}
+                            </p>
+                            <p className="text-xs text-neutral-600">Tenant Signature</p>
                         </div>
-                        <div className="text-center w-48">
-                            <p className="border-b border-neutral-700 italic font-serif text-neutral-900 pb-0.5">{BUSINESS.signatory}</p>
-                            <p className="text-xs text-neutral-600 mt-0.5">Authorized Signature</p>
+
+                        <div className="text-center">
+                            <div className="h-14 flex items-end justify-center">
+                                {signature && <img src={signature} alt="Authorized signature" className="max-h-14 object-contain" />}
+                            </div>
+                            <p className="border-t border-neutral-700 mt-0.5 pt-0.5 text-sm font-semibold uppercase text-neutral-900">
+                                {BUSINESS.signatory}
+                            </p>
+                            <p className="text-xs text-neutral-600">Authorized Signature</p>
                         </div>
                     </div>
                 </div>

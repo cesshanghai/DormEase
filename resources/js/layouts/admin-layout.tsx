@@ -9,6 +9,7 @@ import {
     LayoutDashboard,
     LogOut,
     Megaphone,
+    Settings,
     ShieldCheck,
     User,
     Users,
@@ -32,7 +33,14 @@ interface Notice {
     time: string | null;
 }
 
-const nav = [
+interface NavItem {
+    label: string;
+    href: string;
+    icon: typeof Wallet;
+    adminOnly?: boolean;
+}
+
+const nav: { group: string; items: NavItem[] }[] = [
     {
         group: 'Overview',
         items: [{ label: 'Dashboard', href: '/admin/dashboard', icon: LayoutDashboard }],
@@ -52,6 +60,10 @@ const nav = [
             { label: 'Maintenance', href: '/admin/maintenance', icon: Wrench },
             { label: 'Announcements', href: '/admin/announcements', icon: Megaphone },
         ],
+    },
+    {
+        group: 'System',
+        items: [{ label: 'Settings', href: '/admin/settings', icon: Settings, adminOnly: true }],
     },
 ];
 
@@ -316,10 +328,12 @@ export default function AdminLayout({
     const user = props.auth?.user;
 
     return (
-        <div className="min-h-screen flex bg-neutral-50">
+        // FIX 1: h-screen + overflow-hidden (dati: min-h-screen)
+        <div className="h-screen flex overflow-hidden bg-neutral-50">
             {/* Sidebar */}
             <aside
-                className="w-64 shrink-0 flex flex-col text-white p-5"
+                // FIX 2: h-screen + overflow-y-auto
+                className="w-64 shrink-0 h-screen overflow-y-auto flex flex-col text-white p-5"
                 style={{ background: 'linear-gradient(180deg, #4a1226 0%, #6f1f3a 60%, #862846 100%)' }}
             >
                 <div className="mb-1">
@@ -343,33 +357,38 @@ export default function AdminLayout({
                 </div>
 
                 <nav className="flex-1 space-y-6">
-                    {nav.map((group) => (
-                        <div key={group.group}>
-                            <p className="text-[11px] uppercase tracking-wide text-white/40 mb-2 px-2">
-                                {group.group}
-                            </p>
-                            <div className="space-y-1">
-                                {group.items.map((item) => {
-                                    const active = url.startsWith(item.href);
-                                    const Icon = item.icon;
-                                    return (
-                                        <Link
-                                            key={item.href}
-                                            href={item.href}
-                                            className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
-                                                active
-                                                    ? 'bg-white text-[#7a2440] font-medium'
-                                                    : 'text-white/80 hover:bg-white/10'
-                                            }`}
-                                        >
-                                            <Icon className="w-4 h-4" />
-                                            {item.label}
-                                        </Link>
-                                    );
-                                })}
+                    {nav.map((group) => {
+                        // Hide admin-only links (e.g. Settings) from staff.
+                        const items = group.items.filter((item) => !item.adminOnly || user?.role === 'admin');
+                        if (items.length === 0) return null;
+                        return (
+                            <div key={group.group}>
+                                <p className="text-[11px] uppercase tracking-wide text-white/40 mb-2 px-2">
+                                    {group.group}
+                                </p>
+                                <div className="space-y-1">
+                                    {items.map((item) => {
+                                        const active = url.startsWith(item.href);
+                                        const Icon = item.icon;
+                                        return (
+                                            <Link
+                                                key={item.href}
+                                                href={item.href}
+                                                className={`flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm transition-colors ${
+                                                    active
+                                                        ? 'bg-white text-[#7a2440] font-medium'
+                                                        : 'text-white/80 hover:bg-white/10'
+                                                }`}
+                                            >
+                                                <Icon className="w-4 h-4" />
+                                                {item.label}
+                                            </Link>
+                                        );
+                                    })}
+                                </div>
                             </div>
-                        </div>
-                    ))}
+                        );
+                    })}
                 </nav>
 
                 <Link
@@ -384,8 +403,9 @@ export default function AdminLayout({
             </aside>
 
             {/* Main */}
-            <div className="flex-1 flex flex-col min-w-0">
-                <header className="relative z-30 h-16 border-b border-neutral-200 bg-white flex items-center justify-between px-8">
+            {/* FIX 3: h-screen para ang <main> lang ang mag-scroll */}
+            <div className="flex-1 flex flex-col min-w-0 h-screen">
+                <header className="relative z-30 h-16 shrink-0 border-b border-neutral-200 bg-white flex items-center justify-between px-8">
                     <div className="text-sm text-neutral-500">
                         Dormitory <span className="mx-1 text-neutral-300">/</span>
                         <span className="text-[#862846] font-medium">{breadcrumb}</span>

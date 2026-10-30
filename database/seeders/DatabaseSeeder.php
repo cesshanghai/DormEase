@@ -10,16 +10,19 @@ class DatabaseSeeder extends Seeder
 {
     public function run(): void
     {
-        // Admin account only
-        User::updateOrCreate(
-            ['username' => 'admin'],
-            [
-                'password_hash' => Hash::make('password123'),
-                'role' => 'admin',
-                'position' => 'Administrator',
-                'full_name' => 'Admin',
-                'contact_number' => '0000000000',
-            ],
-        );
+        // Create the first admin only. Once any admin exists, do nothing, so
+        // username/password changes made from the dashboard are never overwritten.
+        if (User::where('role', 'admin')->exists()) {
+            return;
+        }
+
+        User::create([
+            'username'       => 'admin',
+            'password_hash'  => Hash::make(env('ADMIN_INITIAL_PASSWORD', 'password123')),
+            'role'           => 'admin',
+            'position'       => 'Administrator',
+            'full_name'      => 'Admin',
+            'contact_number' => '0000000000',
+        ]);
     }
 }

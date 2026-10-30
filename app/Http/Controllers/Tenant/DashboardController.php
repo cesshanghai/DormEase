@@ -2,6 +2,7 @@
 
 namespace App\Http\Controllers\Tenant;
 
+use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
 use App\Models\Payment;
@@ -69,6 +70,8 @@ class DashboardController extends Controller
             'payment' => $paymentData,
             'address' => $profile?->address,
             'announcements' => $this->announcements(),
+            // Fixed authorized signature (set by the admin in Settings), shown on the receipt.
+            'authorizedSignature' => SettingsController::signature(),
             'status' => $request->session()->get('status'),
         ]);
     }

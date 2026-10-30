@@ -16,6 +16,8 @@ class Payment extends Model
     public $timestamps = false;
     protected $guarded = [];
 
+    protected $appends = ['admin_signature_url'];
+
     protected function casts(): array
     {
         return [
@@ -25,12 +27,6 @@ class Payment extends Model
         ];
     }
 
-    /**
-     * Always hand the browser a host-independent path such as
-     * /storage/payment-proofs/photo.jpg, even if the database holds
-     * a bare path or a URL saved with a different host (e.g. http://localhost).
-     * External URLs (not under /storage/) are returned unchanged.
-     */
     protected function proofImageUrl(): Attribute
     {
         return Attribute::get(function ($value) {
@@ -45,6 +41,32 @@ class Payment extends Model
                 return $pos !== false ? substr($path, $pos) : $value;
             }
 
+            $value = '/'.ltrim($value, '/');
+
+            return str_starts_with($value, '/storage/') ? $value : '/storage'.$value;
+        });
+    }
+
+    /** Admin signature snapshot as a browser-ready URL. */
+    protected function adminSignatureUrl(): Attribute
+    {
+        return Attribute::get(function () {
+            $p = $this->attributes['admin_signature'] ?? null;
+
+            return $p ? '/storage/'.ltrim($p, '/') : null;
+        });
+    }
+
+    /** Tenant signature: data-URLs pass through, stored paths become /storage URLs. */
+    protected function tenantSignature(): Attribute
+    {
+        return Attribute::get(function ($value) {
+            if (! $value) {
+                return null;
+            }
+            if (str_starts_with($value, 'data:') || preg_match('#^https?://#i', $value)) {
+                return $value;
+            }
             $value = '/'.ltrim($value, '/');
 
             return str_starts_with($value, '/storage/') ? $value : '/storage'.$value;

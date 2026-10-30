@@ -30,7 +30,7 @@ interface DashboardProps {
         target: number;
         paid: number;
         pending: number;
-        overdue: number;
+        late: number;
     };
 }
 
@@ -171,13 +171,13 @@ export default function AdminDashboard({ stats, billing }: DashboardProps) {
                 <div className="w-full h-2.5 rounded-full bg-neutral-100 overflow-hidden flex mb-6">
                     <div className="bg-emerald-500 h-full" style={{ width: `${pct(billing.paid)}%` }} />
                     <div className="bg-amber-400 h-full" style={{ width: `${pct(billing.pending)}%` }} />
-                    <div className="bg-rose-500 h-full" style={{ width: `${pct(billing.overdue)}%` }} />
+                    <div className="bg-rose-500 h-full" style={{ width: `${pct(billing.late)}%` }} />
                 </div>
 
                 <div className="grid grid-cols-3 gap-4 text-sm">
                     <LegendItem color="bg-emerald-500" label={`Paid (${pct(billing.paid)}%)`} amount={peso(billing.paid)} />
                     <LegendItem color="bg-amber-400" label={`Pending (${pct(billing.pending)}%)`} amount={peso(billing.pending)} />
-                    <LegendItem color="bg-rose-500" label={`Overdue (${pct(billing.overdue)}%)`} amount={peso(billing.overdue)} />
+                    <LegendItem color="bg-rose-500" label={`Late (${pct(billing.late)}%)`} amount={peso(billing.late)} />
                 </div>
             </div>
 

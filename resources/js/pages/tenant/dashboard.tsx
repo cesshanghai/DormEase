@@ -52,6 +52,7 @@ interface Props {
     payment?: TenantPayment | null;
     address?: string | null;
     announcements?: Announcement[];
+    authorizedSignature?: string | null;
     status?: string | null;
 }
 
@@ -276,7 +277,15 @@ function AccountMenu({ fullName }: { fullName: string }) {
     );
 }
 
-export default function Dashboard({ room = null, rent = null, payment = null, address = null, announcements = [], status = null }: Props) {
+export default function Dashboard({
+    room = null,
+    rent = null,
+    payment = null,
+    address = null,
+    announcements = [],
+    authorizedSignature = null,
+    status = null,
+}: Props) {
     const { auth } = usePage<Shared>().props;
     const fullName = auth?.user?.full_name ?? 'Tenant';
     const firstName = fullName.split(' ')[0];
@@ -623,6 +632,7 @@ export default function Dashboard({ room = null, rent = null, payment = null, ad
                     payment={payment}
                     fullName={fullName}
                     address={address}
+                    signature={authorizedSignature}
                     onClose={() => setModal(null)}
                     onSign={() => setModal('sign')}
                 />
@@ -733,6 +743,7 @@ const BUSINESS = {
     address: 'San Vicente, Urdaneta City, Pangasinan',
     owner: 'CONCHITA C. NARCISO - Prop.',
     tin: '297-740-608-000',
+    // Printed name under the authorized signature (the signature itself is set by the admin in Settings).
     signatory: 'Rischiadel Quijom',
 };
 
@@ -744,12 +755,14 @@ function ReceiptModal({
     payment,
     fullName,
     address,
+    signature,
     onClose,
     onSign,
 }: {
     payment: TenantPayment;
     fullName: string;
     address: string | null;
+    signature: string | null;
     onClose: () => void;
     onSign: () => void;
 }) {
@@ -822,8 +835,13 @@ function ReceiptModal({
                         <p className="mt-0.5 border-t border-neutral-700 pt-0.5 text-xs text-neutral-600">Tenant Signature</p>
                     </div>
                     <div className="w-40 text-center">
-                        <p className="border-b border-neutral-700 pb-0.5 font-serif italic text-neutral-900">{BUSINESS.signatory}</p>
-                        <p className="mt-0.5 text-xs text-neutral-600">Authorized Signature</p>
+                        <div className="flex h-12 items-end justify-center">
+                            {signature && <img src={signature} alt="Authorized signature" className="max-h-12 object-contain" />}
+                        </div>
+                        <p className="mt-0.5 border-t border-neutral-700 pt-0.5 text-xs font-semibold uppercase text-neutral-900">
+                            {BUSINESS.signatory}
+                        </p>
+                        <p className="text-xs text-neutral-600">Authorized Signature</p>
                     </div>
                 </div>
             </div>

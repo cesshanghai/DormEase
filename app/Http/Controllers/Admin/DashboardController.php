@@ -23,7 +23,7 @@ class DashboardController extends Controller
 
         $pendingPayments = Payment::where('status', 'pending');
         $pendingCount = (clone $pendingPayments)->count();
-        $pendingAmount = (clone $pendingPayments)->sum('amount');
+        $pendingAmount = (float) (clone $pendingPayments)->sum('amount');
 
         $openMaintenance = MaintenanceRequest::whereIn('status', ['pending', 'in_progress'])->count();
         $urgentMaintenance = MaintenanceRequest::where('status', 'pending')->count();
@@ -33,12 +33,15 @@ class DashboardController extends Controller
         $startOfMonth = Carbon::now()->startOfMonth();
         $endOfMonth = Carbon::now()->endOfMonth();
 
+        $paidStatuses = ['paid', 'verified'];
+        $unpaidStatuses = ['pending'];
+
         $monthlyPayments = Payment::whereBetween('due_date', [$startOfMonth, $endOfMonth]);
 
-        $billableTarget = (clone $monthlyPayments)->sum('amount');
-        $paidTotal = (clone $monthlyPayments)->where('status', 'verified')->sum('amount');
-        $overdueTotal = (clone $monthlyPayments)->where('status', 'pending')->where('due_date', '<', now())->sum('amount');
-        $pendingTotal = (clone $monthlyPayments)->where('status', 'pending')->where('due_date', '>=', now())->sum('amount');
+        $billableTarget = (float) (clone $monthlyPayments)->sum('amount');
+        $paidTotal = (float) (clone $monthlyPayments)->whereIn('status', $paidStatuses)->sum('amount');
+        $lateTotal = (float) (clone $monthlyPayments)->whereIn('status', $unpaidStatuses)->where('due_date', '<', now())->sum('amount');
+        $pendingTotal = (float) (clone $monthlyPayments)->whereIn('status', $unpaidStatuses)->where('due_date', '>=', now())->sum('amount');
 
         return Inertia::render('admin/dashboard', [
             'stats' => [
@@ -56,7 +59,7 @@ class DashboardController extends Controller
                 'target' => $billableTarget,
                 'paid' => $paidTotal,
                 'pending' => $pendingTotal,
-                'overdue' => $overdueTotal,
+                'late' => $lateTotal,
             ],
         ]);
     }

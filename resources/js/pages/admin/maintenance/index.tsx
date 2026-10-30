@@ -1,6 +1,7 @@
 import AdminLayout from '@/layouts/admin-layout';
 import { Head, router, useForm, usePage } from '@inertiajs/react';
 import {
+    AlertTriangle,
     Armchair,
     Building2,
     Camera,
@@ -11,6 +12,7 @@ import {
     Paperclip,
     Plus,
     Search,
+    ShieldAlert,
     ShieldCheck,
     Sparkles,
     Trash2,
@@ -124,6 +126,71 @@ const initials = (name?: string | null) =>
         .map((p) => p[0])
         .join('')
         .toUpperCase();
+
+// The room value may already read "Room 1", so avoid showing "Room Room 1".
+const roomLabel = (room?: string | null) => {
+    if (!room) return 'Room —';
+    return /^room\b/i.test(room.trim()) ? room.trim() : `Room ${room}`;
+};
+
+/**
+ * Converts a path stored in the database into a browser-accessible URL.
+ * Laravel files stored on the public disk should normally use paths such as
+ * `maintenance/example.jpg`, served from `/storage/maintenance/example.jpg`.
+ */
+const resolvePhotoUrl = (photoUrl: string | null | undefined): string | null => {
+    if (!photoUrl) return null;
+
+    const value = photoUrl.trim();
+    if (!value) return null;
+
+    // Preserve absolute URLs and data/blob URLs.
+    if (/^(https?:|data:|blob:)/i.test(value)) return value;
+
+    // Normalize paths already beginning with /storage or storage/.
+    if (value.startsWith('/storage/')) return value;
+    if (value.startsWith('storage/')) return `/${value}`;
+
+    // A database path like maintenance/example.jpg is stored on Laravel's public disk.
+    const cleanPath = value.replace(/^\/+/, '').replace(/^public\//, '');
+    return `/storage/${cleanPath}`;
+};
+
+/** Displays a maintenance photo, or a clear placeholder if it cannot load. */
+function MaintenancePhoto({
+    src,
+    className,
+    imageClassName,
+}: {
+    src: string | null | undefined;
+    className: string;
+    imageClassName: string;
+}) {
+    const [failed, setFailed] = useState(false);
+    const resolvedSrc = resolvePhotoUrl(src);
+
+    if (!resolvedSrc || failed) {
+        return (
+            <div className={`${className} flex items-center justify-center bg-neutral-100`}>
+                <div className="flex flex-col items-center gap-1 text-neutral-400">
+                    <Camera className="w-5 h-5" />
+                    <span className="text-[10px]">Photo unavailable</span>
+                </div>
+            </div>
+        );
+    }
+
+    return (
+        <div className={`${className} overflow-hidden bg-neutral-100`}>
+            <img
+                src={resolvedSrc}
+                alt="Maintenance issue"
+                className={imageClassName}
+                onError={() => setFailed(true)}
+            />
+        </div>
+    );
+}
 
 const reporterLabel = (r: MaintenanceRequestItem) =>
     r.tenant?.user?.full_name ?? r.reported_by ?? 'Staff observation';
@@ -268,13 +335,11 @@ export default function MaintenanceIndex({
                                         className="w-full text-left bg-white rounded-xl border border-neutral-200 p-3 hover:border-[#862846]/40 hover:shadow-sm transition"
                                     >
                                         <div className="flex gap-3">
-                                            <div className="w-14 h-14 rounded-lg bg-neutral-100 flex items-center justify-center overflow-hidden shrink-0">
-                                                {r.photo_url ? (
-                                                    <img src={r.photo_url} alt="" className="w-full h-full object-cover" />
-                                                ) : (
-                                                    <Wrench className="w-5 h-5 text-neutral-400" />
-                                                )}
-                                            </div>
+                                            <MaintenancePhoto
+                                                src={r.photo_url}
+                                                className="w-14 h-14 rounded-lg shrink-0"
+                                                imageClassName="w-full h-full object-cover"
+                                            />
                                             <div className="flex-1 min-w-0">
                                                 <div className="flex items-center justify-between gap-1.5 mb-1">
                                                     {r.category ? <CategoryTag category={r.category} /> : <span />}
@@ -295,7 +360,7 @@ export default function MaintenanceIndex({
                                                     )}
                                                 </div>
                                                 <p className="text-sm font-semibold text-neutral-900 truncate">
-                                                    Room {r.room?.room_number ?? '—'}
+                                                    {roomLabel(r.room?.room_number)}
                                                     <span className="text-neutral-400 font-normal"> · {reporterLabel(r)}</span>
                                                 </p>
                                             </div>
@@ -435,7 +500,7 @@ function LogWorkOrderModal({
                             <option value="">Select room</option>
                             {rooms.map((r) => (
                                 <option key={r.room_id} value={r.room_id}>
-                                    Room {r.room_number}
+                                    {roomLabel(r.room_number)}
                                 </option>
                             ))}
                         </select>
@@ -620,6 +685,7 @@ function TicketDetailModal({
     onChangeAssignee: () => void;
 }) {
     const [processing, setProcessing] = useState(false);
+    const [confirmingDelete, setConfirmingDelete] = useState(false);
 
     const resolve = () => {
         router.post(`/admin/maintenance/${request.request_id}/resolve`, {}, {
@@ -628,15 +694,6 @@ function TicketDetailModal({
             onFinish: () => setProcessing(false),
             onSuccess: () => onClose(),
         });
-    };
-
-    const destroy = () => {
-        if (confirm('Delete this ticket permanently? This cannot be undone.')) {
-            router.delete(`/admin/maintenance/${request.request_id}`, {
-                preserveScroll: true,
-                onSuccess: () => onClose(),
-            });
-        }
     };
 
     // Timeline built only from real fields
@@ -663,148 +720,265 @@ function TicketDetailModal({
     const meta = 'text-[10px] text-neutral-400 uppercase tracking-wide mb-1';
 
     return (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
-            <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden max-h-[92vh] overflow-y-auto">
-                <div className="p-5 pb-3 flex items-start justify-between">
-                    <div className="flex items-center gap-2">
-                        <Wrench className="w-4 h-4 text-[#862846]" />
-                        <h2 className="text-base font-semibold text-neutral-900">Room {request.room?.room_number ?? '—'}</h2>
-                        {request.category && <CategoryTag category={request.category} />}
-                        {request.priority === 'urgent' && (
-                            <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200">Urgent</span>
-                        )}
+        <>
+            <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+                <div className="bg-white rounded-2xl w-full max-w-md overflow-hidden max-h-[92vh] overflow-y-auto">
+                    <div className="p-5 pb-3 flex items-start justify-between">
+                        <div className="flex items-center gap-2">
+                            <Wrench className="w-4 h-4 text-[#862846]" />
+                            <h2 className="text-base font-semibold text-neutral-900">{roomLabel(request.room?.room_number)}</h2>
+                            {request.category && <CategoryTag category={request.category} />}
+                            {request.priority === 'urgent' && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-50 text-rose-600 border border-rose-200">Urgent</span>
+                            )}
+                        </div>
+                        <button onClick={onClose} className="text-neutral-400 hover:text-neutral-600">
+                            <X className="w-4 h-4" />
+                        </button>
                     </div>
-                    <button onClick={onClose} className="text-neutral-400 hover:text-neutral-600">
-                        <X className="w-4 h-4" />
+
+                    <div className="px-5 pb-5">
+                        {request.photo_url && (
+                            <div className="relative mb-4 rounded-xl overflow-hidden">
+                                <MaintenancePhoto
+                                    src={request.photo_url}
+                                    className="w-full h-40 rounded-xl"
+                                    imageClassName="w-full h-40 object-cover"
+                                />
+                                <span className="absolute bottom-2 left-2 flex items-center gap-1 text-[10px] bg-white/90 text-neutral-700 px-2 py-0.5 rounded-full">
+                                    <Camera className="w-3 h-3" /> Attached by {request.tenant ? 'Tenant' : 'Staff'}
+                                </span>
+                                {fileName && (
+                                    <span className="absolute bottom-2 right-2 text-[10px] bg-black/50 text-white px-2 py-0.5 rounded-full max-w-[45%] truncate">
+                                        {fileName}
+                                    </span>
+                                )}
+                            </div>
+                        )}
+
+                        <div className="grid grid-cols-2 gap-x-4 gap-y-4 rounded-xl bg-neutral-50 border border-neutral-200 p-4 mb-4">
+                            <div>
+                                <p className={meta}>Reported by</p>
+                                <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
+                                    <User className="w-3.5 h-3.5 text-neutral-400" /> {reporterLabel(request)}
+                                </p>
+                                <p className="text-[11px] text-neutral-400 ml-5">
+                                    {request.tenant ? `Tenant${request.tenant.bed_number ? ` · Bed ${request.tenant.bed_number}` : ''}` : 'Staff'}
+                                </p>
+                            </div>
+                            <div>
+                                <p className={meta}>Status</p>
+                                <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full ${statusBadge[request.status]}`}>
+                                    <span className="w-1.5 h-1.5 rounded-full bg-current" /> {statusLabel[request.status]}
+                                </span>
+                                <p className="text-[11px] text-neutral-400 mt-1">
+                                    {request.status === 'pending' && 'Awaiting assignment'}
+                                    {request.status === 'in_progress' && 'Dispatched for inspection'}
+                                    {request.status === 'resolved' && completedLabel(request.resolved_at)}
+                                </p>
+                            </div>
+                            <div>
+                                <p className={meta}>Unit assignment</p>
+                                <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
+                                    <Building2 className="w-3.5 h-3.5 text-neutral-400" /> {roomLabel(request.room?.room_number)}
+                                </p>
+                            </div>
+                            <div>
+                                <p className={meta}>Logged timestamp</p>
+                                <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
+                                    <Clock className="w-3.5 h-3.5 text-neutral-400" /> {formatStamp(request.created_at)}
+                                </p>
+                                <p className="text-[11px] text-neutral-400 ml-5">{timeAgo(request.created_at)}</p>
+                            </div>
+                        </div>
+
+                        <div className="mb-4">
+                            <div className="flex items-center justify-between mb-1.5">
+                                <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Description</p>
+                                <span className="text-[10px] text-neutral-500">
+                                    Priority: {request.priority === 'urgent' ? 'Urgent' : 'Routine'}
+                                </span>
+                            </div>
+                            <p className="text-sm text-neutral-700 rounded-lg bg-neutral-50 border border-neutral-200 p-3">{request.description}</p>
+                        </div>
+
+                        <div className="mb-4">
+                            <p className="text-[10px] text-neutral-400 uppercase tracking-wide mb-1.5">Assigned to</p>
+                            <div className="flex items-center justify-between rounded-xl border border-neutral-200 p-3">
+                                <div className="flex items-center gap-2.5">
+                                    <div className="w-9 h-9 rounded-full bg-rose-100 text-[#862846] flex items-center justify-center text-xs font-semibold">
+                                        {initials(request.assignee?.full_name)}
+                                    </div>
+                                    <div>
+                                        <p className="text-sm font-medium text-neutral-800">{request.assignee?.full_name ?? 'Unassigned'}</p>
+                                        <p className="text-xs text-neutral-400">{request.assignee?.staff_profile?.position ?? '—'}</p>
+                                    </div>
+                                </div>
+                                <button onClick={onChangeAssignee} className="text-xs text-[#862846] font-medium hover:underline">
+                                    {request.assignee ? 'Change' : 'Assign'}
+                                </button>
+                            </div>
+                        </div>
+
+                        <div className="mb-5">
+                            <div className="flex items-center justify-between mb-2">
+                                <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Activity &amp; Status History</p>
+                                <span className="text-[10px] text-neutral-400">{events.length} Events</span>
+                            </div>
+                            <div>
+                                {events.map((ev, i) => (
+                                    <div key={i} className="flex gap-3">
+                                        <div className="flex flex-col items-center">
+                                            <span className={`w-2.5 h-2.5 rounded-full mt-1 ${ev.done ? 'bg-emerald-500' : 'bg-neutral-300'}`} />
+                                            {i < events.length - 1 && <span className="w-px flex-1 bg-neutral-200 my-1" />}
+                                        </div>
+                                        <div className="pb-3">
+                                            <p className={`text-sm font-medium ${ev.done ? 'text-neutral-800' : 'text-neutral-400'}`}>
+                                                {ev.title}
+                                                {ev.time && <span className="text-[11px] text-neutral-400 font-normal"> · {timeAgo(ev.time)}</span>}
+                                                {!ev.done && <span className="text-[11px] text-neutral-400 font-normal"> · Pending</span>}
+                                            </p>
+                                            <p className="text-xs text-neutral-400">{ev.note}</p>
+                                        </div>
+                                    </div>
+                                ))}
+                            </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-3 border-t border-neutral-100">
+                            <button
+                                onClick={() => setConfirmingDelete(true)}
+                                className="flex items-center gap-1.5 text-xs text-rose-500 font-medium hover:underline"
+                            >
+                                <Trash2 className="w-3.5 h-3.5" /> Delete Ticket
+                            </button>
+                            <div className="flex items-center gap-2">
+                                <button onClick={onClose} className="py-2 px-3 text-xs text-neutral-600">
+                                    Close
+                                </button>
+                                {request.status !== 'resolved' && (
+                                    <button
+                                        onClick={resolve}
+                                        disabled={processing}
+                                        className="flex items-center gap-1.5 py-2 px-3 rounded-lg text-white text-xs font-medium disabled:opacity-60"
+                                        style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                                    >
+                                        <Check className="w-3.5 h-3.5" />
+                                        {processing ? 'Saving...' : 'Mark as Resolved'}
+                                    </button>
+                                )}
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            {confirmingDelete && (
+                <DeleteTicketModal
+                    request={request}
+                    onCancel={() => setConfirmingDelete(false)}
+                    onDeleted={() => {
+                        setConfirmingDelete(false);
+                        onClose();
+                    }}
+                />
+            )}
+        </>
+    );
+}
+
+/* ---------------- Delete Ticket (styled confirmation) ---------------- */
+
+function DeleteTicketModal({
+    request,
+    onCancel,
+    onDeleted,
+}: {
+    request: MaintenanceRequestItem;
+    onCancel: () => void;
+    onDeleted: () => void;
+}) {
+    const [processing, setProcessing] = useState(false);
+
+    const confirmDelete = () => {
+        router.delete(`/admin/maintenance/${request.request_id}`, {
+            preserveScroll: true,
+            onStart: () => setProcessing(true),
+            onFinish: () => setProcessing(false),
+            onSuccess: () => onDeleted(),
+        });
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/60 flex items-center justify-center p-4 z-[70]">
+            <div className="relative bg-white rounded-2xl w-full max-w-md p-6">
+                <button onClick={onCancel} aria-label="Close" className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-600">
+                    <X className="w-4 h-4" />
+                </button>
+
+                <div className="flex items-start gap-3 mb-4">
+                    <div className="w-10 h-10 rounded-full bg-rose-50 text-rose-600 flex items-center justify-center shrink-0">
+                        <Trash2 className="w-5 h-5" />
+                    </div>
+                    <div>
+                        <h2 className="text-base font-semibold text-neutral-900">Delete Maintenance Ticket?</h2>
+                        <p className="text-sm text-neutral-500">
+                            Are you sure you want to permanently delete this ticket for {roomLabel(request.room?.room_number)}?
+                        </p>
+                    </div>
+                </div>
+
+                <div className="flex items-start gap-2 rounded-lg bg-rose-50 border border-rose-100 p-3 text-xs text-rose-700 mb-4">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                    This action cannot be undone. The ticket, its photo and its status history will be removed, and the board
+                    counts will update immediately.
+                </div>
+
+                <div className="rounded-lg border border-neutral-200 p-3 text-sm mb-5">
+                    <p className="text-xs text-neutral-400 mb-2">TARGET TICKET</p>
+                    <div className="flex gap-3">
+                        <MaintenancePhoto
+                            src={request.photo_url}
+                            className="w-12 h-12 rounded-lg shrink-0"
+                            imageClassName="w-full h-full object-cover"
+                        />
+                        <div className="min-w-0 flex-1">
+                            <div className="flex items-center justify-between gap-2">
+                                <p className="font-medium text-neutral-800 truncate">
+                                    {roomLabel(request.room?.room_number)}
+                                    <span className="text-neutral-400 font-normal"> · {reporterLabel(request)}</span>
+                                </p>
+                                {request.category && <CategoryTag category={request.category} />}
+                            </div>
+                            <p className="text-xs text-neutral-500 line-clamp-2 mt-0.5">{request.description}</p>
+                            <p className="text-[11px] text-neutral-400 mt-1">
+                                {statusLabel[request.status]} · {timeAgo(request.created_at)}
+                            </p>
+                        </div>
+                    </div>
+                </div>
+
+                <div className="flex gap-3">
+                    <button
+                        onClick={onCancel}
+                        disabled={processing}
+                        className="flex-1 py-2.5 rounded-lg bg-neutral-100 text-sm font-medium text-neutral-700 hover:bg-neutral-200 disabled:opacity-60"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        onClick={confirmDelete}
+                        disabled={processing}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg bg-red-700 text-white text-sm font-medium hover:bg-red-800 disabled:opacity-60"
+                    >
+                        <Trash2 className="w-4 h-4" />
+                        {processing ? 'Deleting...' : 'Delete Ticket'}
                     </button>
                 </div>
 
-                <div className="px-5 pb-5">
-                    {request.photo_url && (
-                        <div className="relative mb-4 rounded-xl overflow-hidden">
-                            <img src={request.photo_url} alt="" className="w-full h-40 object-cover" />
-                            <span className="absolute bottom-2 left-2 flex items-center gap-1 text-[10px] bg-white/90 text-neutral-700 px-2 py-0.5 rounded-full">
-                                <Camera className="w-3 h-3" /> Attached by {request.tenant ? 'Tenant' : 'Staff'}
-                            </span>
-                            {fileName && (
-                                <span className="absolute bottom-2 right-2 text-[10px] bg-black/50 text-white px-2 py-0.5 rounded-full max-w-[45%] truncate">
-                                    {fileName}
-                                </span>
-                            )}
-                        </div>
-                    )}
-
-                    <div className="grid grid-cols-2 gap-x-4 gap-y-4 rounded-xl bg-neutral-50 border border-neutral-200 p-4 mb-4">
-                        <div>
-                            <p className={meta}>Reported by</p>
-                            <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
-                                <User className="w-3.5 h-3.5 text-neutral-400" /> {reporterLabel(request)}
-                            </p>
-                            <p className="text-[11px] text-neutral-400 ml-5">
-                                {request.tenant ? `Tenant${request.tenant.bed_number ? ` · Bed ${request.tenant.bed_number}` : ''}` : 'Staff'}
-                            </p>
-                        </div>
-                        <div>
-                            <p className={meta}>Status</p>
-                            <span className={`inline-flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full ${statusBadge[request.status]}`}>
-                                <span className="w-1.5 h-1.5 rounded-full bg-current" /> {statusLabel[request.status]}
-                            </span>
-                            <p className="text-[11px] text-neutral-400 mt-1">
-                                {request.status === 'pending' && 'Awaiting assignment'}
-                                {request.status === 'in_progress' && 'Dispatched for inspection'}
-                                {request.status === 'resolved' && completedLabel(request.resolved_at)}
-                            </p>
-                        </div>
-                        <div>
-                            <p className={meta}>Unit assignment</p>
-                            <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
-                                <Building2 className="w-3.5 h-3.5 text-neutral-400" /> Room {request.room?.room_number ?? '—'}
-                            </p>
-                        </div>
-                        <div>
-                            <p className={meta}>Logged timestamp</p>
-                            <p className="flex items-center gap-1.5 text-sm font-medium text-neutral-800">
-                                <Clock className="w-3.5 h-3.5 text-neutral-400" /> {formatStamp(request.created_at)}
-                            </p>
-                            <p className="text-[11px] text-neutral-400 ml-5">{timeAgo(request.created_at)}</p>
-                        </div>
-                    </div>
-
-                    <div className="mb-4">
-                        <div className="flex items-center justify-between mb-1.5">
-                            <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Description</p>
-                            <span className="text-[10px] text-neutral-500">
-                                Priority: {request.priority === 'urgent' ? 'Urgent' : 'Routine'}
-                            </span>
-                        </div>
-                        <p className="text-sm text-neutral-700 rounded-lg bg-neutral-50 border border-neutral-200 p-3">{request.description}</p>
-                    </div>
-
-                    <div className="mb-4">
-                        <p className="text-[10px] text-neutral-400 uppercase tracking-wide mb-1.5">Assigned to</p>
-                        <div className="flex items-center justify-between rounded-xl border border-neutral-200 p-3">
-                            <div className="flex items-center gap-2.5">
-                                <div className="w-9 h-9 rounded-full bg-rose-100 text-[#862846] flex items-center justify-center text-xs font-semibold">
-                                    {initials(request.assignee?.full_name)}
-                                </div>
-                                <div>
-                                    <p className="text-sm font-medium text-neutral-800">{request.assignee?.full_name ?? 'Unassigned'}</p>
-                                    <p className="text-xs text-neutral-400">{request.assignee?.staff_profile?.position ?? '—'}</p>
-                                </div>
-                            </div>
-                            <button onClick={onChangeAssignee} className="text-xs text-[#862846] font-medium hover:underline">
-                                {request.assignee ? 'Change' : 'Assign'}
-                            </button>
-                        </div>
-                    </div>
-
-                    <div className="mb-5">
-                        <div className="flex items-center justify-between mb-2">
-                            <p className="text-[10px] text-neutral-400 uppercase tracking-wide">Activity &amp; Status History</p>
-                            <span className="text-[10px] text-neutral-400">{events.length} Events</span>
-                        </div>
-                        <div>
-                            {events.map((ev, i) => (
-                                <div key={i} className="flex gap-3">
-                                    <div className="flex flex-col items-center">
-                                        <span className={`w-2.5 h-2.5 rounded-full mt-1 ${ev.done ? 'bg-emerald-500' : 'bg-neutral-300'}`} />
-                                        {i < events.length - 1 && <span className="w-px flex-1 bg-neutral-200 my-1" />}
-                                    </div>
-                                    <div className="pb-3">
-                                        <p className={`text-sm font-medium ${ev.done ? 'text-neutral-800' : 'text-neutral-400'}`}>
-                                            {ev.title}
-                                            {ev.time && <span className="text-[11px] text-neutral-400 font-normal"> · {timeAgo(ev.time)}</span>}
-                                            {!ev.done && <span className="text-[11px] text-neutral-400 font-normal"> · Pending</span>}
-                                        </p>
-                                        <p className="text-xs text-neutral-400">{ev.note}</p>
-                                    </div>
-                                </div>
-                            ))}
-                        </div>
-                    </div>
-
-                    <div className="flex items-center justify-between pt-3 border-t border-neutral-100">
-                        <button onClick={destroy} className="flex items-center gap-1.5 text-xs text-rose-500 font-medium hover:underline">
-                            <Trash2 className="w-3.5 h-3.5" /> Delete Ticket
-                        </button>
-                        <div className="flex items-center gap-2">
-                            <button onClick={onClose} className="py-2 px-3 text-xs text-neutral-600">
-                                Close
-                            </button>
-                            {request.status !== 'resolved' && (
-                                <button
-                                    onClick={resolve}
-                                    disabled={processing}
-                                    className="flex items-center gap-1.5 py-2 px-3 rounded-lg text-white text-xs font-medium disabled:opacity-60"
-                                    style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
-                                >
-                                    <Check className="w-3.5 h-3.5" />
-                                    {processing ? 'Saving...' : 'Mark as Resolved'}
-                                </button>
-                            )}
-                        </div>
-                    </div>
-                </div>
+                <p className="flex items-center gap-1 text-xs text-neutral-400 mt-3">
+                    <ShieldAlert className="w-3 h-3" /> Deletion is logged to server logs
+                </p>
             </div>
         </div>
     );
@@ -835,7 +1009,7 @@ function AssignModal({
                     <X className="w-4 h-4" />
                 </button>
                 <h2 className="text-base font-semibold text-neutral-900 mb-1">Assign Staff</h2>
-                <p className="text-sm text-neutral-500 mb-4">Room {request.room?.room_number ?? '—'}</p>
+                <p className="text-sm text-neutral-500 mb-4">{roomLabel(request.room?.room_number)}</p>
 
                 <form onSubmit={submit}>
                     <select

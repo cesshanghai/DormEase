@@ -23,18 +23,13 @@ class PaymentController extends Controller
         $end = $start->copy()->endOfMonth();
         $today = now()->toDateString();
 
-        // Only two statuses are stored/shown: paid and pending (anything not paid).
-        // "Late" is NOT a status: it is simply an unpaid bill whose due date has passed.
         $isLate = fn (Builder $q) => $q->where('status', '!=', 'paid')->whereDate('due_date', '<', $today);
 
-        // Show a record in the month it was due OR the month it was actually paid,
-        // so late payments appear in both places.
         $base = Payment::query()->where(function ($q) use ($start, $end) {
             $q->whereBetween('due_date', [$start, $end])
                 ->orWhereBetween('payment_date', [$start, $end]);
         });
 
-        // NOTE: load 'tenant' without a column list so address reaches the receipt.
         $list = (clone $base)
             ->with([
                 'tenant.user:user_id,full_name,username,contact_number',
@@ -44,7 +39,6 @@ class PaymentController extends Controller
                 return match ($request->status) {
                     'paid' => $q->where('status', 'paid'),
                     'pending' => $q->where('status', '!=', 'paid'),
-                    // Late = unpaid and past due, OR paid after the due date.
                     'late' => $q->where(function ($w) use ($isLate) {
                         $w->where(fn ($u) => $isLate($u))
                             ->orWhere(fn ($p) => $p->where('status', 'paid')->whereColumn('payment_date', '>', 'due_date'));
@@ -64,8 +58,6 @@ class PaymentController extends Controller
             ->paginate(10)
             ->withQueryString();
 
-        // Total collected = every PAID record in the list for this period (same records the table shows),
-        // so the card always adds up with the rows below it.
         $paidThisPeriod = (clone $base)->where('status', 'paid');
         $collected = (float) (clone $paidThisPeriod)->sum('amount');
         $paidLateQuery = (clone $paidThisPeriod)->whereColumn('payment_date', '>', 'due_date');
@@ -73,9 +65,6 @@ class PaymentController extends Controller
         $paidLateAmount = (float) (clone $paidLateQuery)->sum('amount');
         $target = (float) (clone $base)->sum('amount');
 
-        // These two are "right now" numbers, so they ignore the month filter:
-        //  - Pending verification: a proof was uploaded and the admin has not decided yet.
-        //  - Late accounts: unpaid bills whose due date has already passed (any month).
         $pending = Payment::where('status', 'pending')
             ->whereNotNull('proof_image_url')
             ->where('proof_image_url', '!=', '');
@@ -89,7 +78,7 @@ class PaymentController extends Controller
                     'tenant_id' => $t->tenant_id,
                     'name' => $t->user?->full_name,
                     'room' => $t->room?->room_number ?? '—',
-                    'address' => $t->address, // auto-fills the Address field in Record Manual Payment
+                    'address' => $t->address,
                 ])
                 ->values(),
             'filters' => $request->only(['search', 'status', 'month']),
@@ -101,10 +90,12 @@ class PaymentController extends Controller
                 'pending_verification' => (float) $pending->sum('amount'),
                 'pending_count' => $pending->count(),
                 'overdue_amount' => (float) $late->sum('amount'),
-                'overdue_count' => (clone $late)->distinct()->count('tenant_id'), 
+                'overdue_count' => (clone $late)->distinct()->count('tenant_id'),
                 'paid_late_count' => $paidLate,
                 'paid_late_amount' => $paidLateAmount,
             ],
+            // Fixed authorized signature (set in Admin > Settings), shown on every receipt.
+            'authorizedSignature' => SettingsController::signature(),
             'status' => session('status'),
         ]);
     }
@@ -125,7 +116,6 @@ class PaymentController extends Controller
 
         $tenant = TenantProfile::findOrFail($data['tenant_id']);
 
-        // Save the typed address on the tenant so it is auto-filled next time.
         if (! empty($data['address'])) {
             $tenant->update(['address' => $data['address']]);
         }
@@ -133,11 +123,10 @@ class PaymentController extends Controller
         $paymentDate = Carbon::parse($data['payment_date']);
         $dueDate = Carbon::parse($data['due_date']);
 
-        // The late fee only applies when the payment really is after the due date.
         $lateFee = $paymentDate->gt($dueDate) ? (float) ($data['late_fee'] ?? 0) : 0;
 
         $values = [
-            'amount' => (float) $data['amount'] + $lateFee, // total collected, fee included
+            'amount' => (float) $data['amount'] + $lateFee,
             'late_fee' => $lateFee,
             'payment_date' => $paymentDate->toDateString(),
             'payment_method' => $data['payment_method'],
@@ -146,20 +135,17 @@ class PaymentController extends Controller
             'rejection_reason' => null,
         ];
 
-        // The tenant's own signature (saved from their dashboard) is never overwritten here.
         if ($request->hasFile('receipt')) {
             $path = $request->file('receipt')->store('payment-proofs', 'public');
             $values['proof_image_url'] = asset('storage/' . $path);
         }
 
-        // Settle the unpaid bill for the DUE month if there is one, otherwise create a new record.
         $existing = Payment::where('tenant_id', $tenant->tenant_id)
             ->whereBetween('due_date', [$dueDate->copy()->startOfMonth(), $dueDate->copy()->endOfMonth()])
             ->where('status', '!=', 'paid')
             ->first();
 
         if ($existing) {
-            // Keep the bill's original due date so it stays under the right month.
             $existing->update($values);
         } else {
             Payment::create($values + [
@@ -173,7 +159,6 @@ class PaymentController extends Controller
 
     public function update(Request $request, Payment $payment): RedirectResponse
     {
-        // Only Pending or Paid can be chosen. "Late" is worked out from the due date.
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'min:0.01'],
             'payment_date' => ['nullable', 'date'],
@@ -211,7 +196,7 @@ class PaymentController extends Controller
         return back()->with('status', 'Payment record deleted.');
     }
 
-    public function verify(Payment $payment): RedirectResponse
+    public function verify(Request $request, Payment $payment): RedirectResponse
     {
         $payment->update([
             'status' => 'paid',
@@ -228,8 +213,6 @@ class PaymentController extends Controller
             'rejection_reason' => ['nullable', 'string', 'max:255'],
         ]);
 
-        // Kept as "rejected" in the database so the tenant sees why and can re-upload.
-        // The admin screens show it as Pending (with a "days late" note if past the due date).
         $payment->update([
             'status' => 'rejected',
             'rejection_reason' => $data['rejection_reason'] ?? null,
@@ -240,13 +223,11 @@ class PaymentController extends Controller
 
     public function remind(Payment $payment): RedirectResponse
     {
-        // Hook your SMS / notification here. For now it is logged.
         Log::info('Payment reminder sent', ['payment_id' => $payment->payment_id, 'tenant_id' => $payment->tenant_id]);
 
         return back()->with('status', 'Reminder sent.');
     }
 
-    /** Turn a stored path or URL into a path on the public disk. */
     private function proofDiskPath(?string $raw): ?string
     {
         if (! $raw) {

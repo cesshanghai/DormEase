@@ -10,7 +10,7 @@ export default function PortalRoom({ room }: Props) {
         { label: 'View Room Info', href: `/portal/room/${room.id}/info`, icon: DoorOpen },
         { label: 'Report an Issue', href: '/tenant/report', icon: Wrench, primary: true },
         { label: 'View Rent Status', href: '/tenant/rent', icon: Receipt },
-        { label: 'View Announcements', href: '/tenant/announcements', icon: Megaphone },
+        { label: 'View Announcements', href: '/portal/announcements', icon: Megaphone },
     ];
 
     return (
@@ -89,7 +89,7 @@ export default function PortalRoom({ room }: Props) {
                             <Lock className="w-3 h-3" /> Log in to your account for full access
                         </p>
                         <Link href="/login" className="text-[#862846] font-medium">
-                            Resident Portal Sign-in →
+                            Tenant Portal Sign-in →
                         </Link>
                     </div>
                 </div>

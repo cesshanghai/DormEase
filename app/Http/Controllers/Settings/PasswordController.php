@@ -26,6 +26,7 @@ class PasswordController extends Controller
 
     /**
      * Update the user's password.
+     * The hash lives in the `password_hash` column (there is no `password` column).
      */
     public function update(Request $request): RedirectResponse
     {
@@ -34,10 +35,10 @@ class PasswordController extends Controller
             'password' => ['required', Password::defaults(), 'confirmed'],
         ]);
 
-        $request->user()->update([
-            'password' => Hash::make($validated['password']),
-        ]);
+        $request->user()->forceFill([
+            'password_hash' => Hash::make($validated['password']),
+        ])->save();
 
-        return back();
+        return back()->with('status', 'Password updated.');
     }
 }
