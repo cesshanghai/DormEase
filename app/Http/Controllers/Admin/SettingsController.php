@@ -11,15 +11,24 @@ class SettingsController extends Controller
 {
     private const KEY = 'authorized_signature';
 
-    // Gamit ng Settings page AT ng Payments page (receipts).
+    // Used by the Settings page AND the Payments page (receipts).
     public static function signature(): ?string
     {
         return DB::table('settings')->where('key', self::KEY)->value('value');
     }
 
-    public function index()
+    /** One page with three tabs: Profile, Password, Receipt signature. */
+    public function index(Request $request)
     {
+        $user = $request->user();
+
         return Inertia::render('admin/settings', [
+            'account' => [
+                'full_name' => $user->full_name,
+                'username' => $user->username,
+                'contact_number' => $user->contact_number,
+                'role' => $user->role,
+            ],
             'signature' => self::signature(),
             'status' => session('status'),
         ]);

@@ -7,16 +7,20 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
-use Inertia\Response;
 
 class ProfileController extends Controller
 {
     /**
-     * Show the user's profile settings page.
+     * Admins edit their profile inside the sidebar Settings page (Profile tab).
+     * Other roles (e.g. staff) keep the standalone profile page.
      */
-    public function edit(Request $request): Response
+    public function edit(Request $request)
     {
         $user = $request->user();
+
+        if ($user->role === 'admin') {
+            return redirect('/admin/settings?tab=profile');
+        }
 
         return Inertia::render('settings/profile', [
             'account' => [
@@ -28,9 +32,6 @@ class ProfileController extends Controller
         ]);
     }
 
-    /**
-     * Update the user's profile settings.
-     */
     public function update(Request $request): RedirectResponse
     {
         $user = $request->user();
@@ -53,7 +54,7 @@ class ProfileController extends Controller
         // Only these three fields are written. Role and status cannot be changed here.
         $user->forceFill($data)->save();
 
-        return back();
+        return back()->with('status', 'Profile updated.');
     }
 
     /**

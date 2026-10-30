@@ -3,29 +3,31 @@
 namespace App\Http\Controllers\Settings;
 
 use App\Http\Controllers\Controller;
-use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rules\Password;
 use Inertia\Inertia;
-use Inertia\Response;
 
 class PasswordController extends Controller
 {
     /**
-     * Show the user's password settings page.
+     * Admins change their password inside the sidebar Settings page (Password tab).
+     * Other roles (e.g. staff) keep the standalone password page.
      */
-    public function edit(Request $request): Response
+    public function edit(Request $request)
     {
+        if ($request->user()->role === 'admin') {
+            return redirect('/admin/settings?tab=password');
+        }
+
         return Inertia::render('settings/password', [
-            'mustVerifyEmail' => $request->user() instanceof MustVerifyEmail,
+            'mustVerifyEmail' => false,
             'status' => $request->session()->get('status'),
         ]);
     }
 
     /**
-     * Update the user's password.
      * The hash lives in the `password_hash` column (there is no `password` column).
      */
     public function update(Request $request): RedirectResponse
