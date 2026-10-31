@@ -26,7 +26,8 @@ export default function EditRoom({ room }: { room: Room }) {
     return (
         <AdminLayout breadcrumb="Rooms">
             <Head title={`Edit ${room.room_number}`} />
-            <div className="max-w-md bg-white rounded-2xl border border-neutral-200 p-6">
+            {/* mx-auto centers the card horizontally */}
+            <div className="mx-auto max-w-md bg-white rounded-2xl border border-neutral-200 p-6">
                 <h2 className="text-lg font-semibold text-neutral-900 mb-5">Edit Room</h2>
                 <form onSubmit={submit} className="space-y-4">
                     <div>
