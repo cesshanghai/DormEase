@@ -1,4 +1,5 @@
 import AdminLayout from '@/layouts/admin-layout';
+import StaffLayout from '@/layouts/staff-layout';
 import { Link, usePage } from '@inertiajs/react';
 import { ArrowLeft, Building2 } from 'lucide-react';
 import { ReactNode } from 'react';
@@ -22,7 +23,8 @@ const tabs = [
 
 /**
  * Shared shell for the account pages (Profile, Password).
- * Admins and staff get the admin layout; tenants get a light header with a back link.
+ * Admins get the admin layout, staff get the staff layout,
+ * tenants get a light header with a back link.
  */
 export default function AccountLayout({ children }: { children: ReactNode }) {
     const { props, url } = usePage<{ auth: { user: AuthUser } }>();
@@ -89,6 +91,14 @@ export default function AccountLayout({ children }: { children: ReactNode }) {
                 </header>
                 <main className="px-5 py-6">{content}</main>
             </div>
+        );
+    }
+
+    if (role === 'staff') {
+        return (
+            <StaffLayout name={name} position={user?.position} active="account" title="Account">
+                {content}
+            </StaffLayout>
         );
     }
 

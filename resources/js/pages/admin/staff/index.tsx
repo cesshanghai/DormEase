@@ -31,6 +31,10 @@ const statusStyle: Record<string, string> = {
     inactive: 'bg-neutral-100 text-neutral-500',
 };
 
+// Only these two roles are available in the filter AND in the Add/Edit form.
+// Spelling must match the position names saved in the database.
+const ROLES = ['Caretaker', 'Maintenance Staff'];
+
 const initials = (name: string) =>
     name
         .split(' ')
@@ -42,12 +46,13 @@ const initials = (name: string) =>
 
 const staffCode = (id: number) => `#STF-${String(id).padStart(3, '0')}`;
 
-export default function StaffIndex({ staff, positions, filters, counts, status, credentials }: Props) {
+export default function StaffIndex({ staff, filters, counts, status, credentials }: Props) {
     const [search, setSearch] = useState(filters.search ?? '');
     const [position, setPosition] = useState(filters.position ?? 'all');
     const [statusFilter, setStatusFilter] = useState(filters.status ?? 'all');
     const [modal, setModal] = useState<{ open: boolean; staff: Staff | null }>({ open: false, staff: null });
     const [deleting, setDeleting] = useState<Staff | null>(null);
+    const [resetting, setResetting] = useState<Staff | null>(null);
     const [creds, setCreds] = useState<Credentials | null>(credentials ?? null);
 
     useEffect(() => {
@@ -60,12 +65,6 @@ export default function StaffIndex({ staff, positions, filters, counts, status, 
             { search: s || undefined, position: p !== 'all' ? p : undefined, status: st !== 'all' ? st : undefined },
             { preserveState: true, replace: true },
         );
-    };
-
-    const resetPassword = (s: Staff) => {
-        if (confirm(`Generate a new temporary password for ${s.user.full_name}? Their old password will stop working.`)) {
-            router.post(`/admin/staff/${s.staff_id}/reset-password`, {}, { preserveScroll: true });
-        }
     };
 
     const tabs = [
@@ -144,7 +143,7 @@ export default function StaffIndex({ staff, positions, filters, counts, status, 
                     className="px-3 py-2 rounded-lg border border-neutral-300 bg-white text-sm"
                 >
                     <option value="all">Filter Roles</option>
-                    {positions.map((p) => (
+                    {ROLES.map((p) => (
                         <option key={p} value={p}>
                             {p}
                         </option>
@@ -186,7 +185,7 @@ export default function StaffIndex({ staff, positions, filters, counts, status, 
                                 </td>
                                 <td className="px-5 py-4">
                                     <div className="flex items-center justify-end gap-1.5">
-                                        <button title="Reset password" onClick={() => resetPassword(s)} className="p-1.5 rounded-md hover:bg-amber-50 text-amber-600">
+                                        <button title="Reset password" onClick={() => setResetting(s)} className="p-1.5 rounded-md hover:bg-amber-50 text-amber-600">
                                             <KeyRound className="w-4 h-4" />
                                         </button>
                                         <button title="Edit" onClick={() => setModal({ open: true, staff: s })} className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500">
@@ -233,11 +232,11 @@ export default function StaffIndex({ staff, positions, filters, counts, status, 
                 <StaffModal
                     key={modal.staff?.staff_id ?? 'new'}
                     staff={modal.staff}
-                    positions={positions}
                     onClose={() => setModal({ open: false, staff: null })}
                 />
             )}
             {deleting && <DeleteModal staff={deleting} onClose={() => setDeleting(null)} />}
+            {resetting && <ResetPasswordModal staff={resetting} onClose={() => setResetting(null)} />}
             {creds && <CredentialsModal creds={creds} onClose={() => setCreds(null)} />}
         </AdminLayout>
     );
@@ -258,7 +257,7 @@ function SummaryCard({ icon, label, value, sub }: { icon: React.ReactNode; label
     );
 }
 
-function StaffModal({ staff, positions, onClose }: { staff: Staff | null; positions: string[]; onClose: () => void }) {
+function StaffModal({ staff, onClose }: { staff: Staff | null; onClose: () => void }) {
     const editing = staff !== null;
 
     const { data, setData, post, put, processing, errors } = useForm({
@@ -269,6 +268,10 @@ function StaffModal({ staff, positions, onClose }: { staff: Staff | null; positi
         status: staff?.status ?? 'active',
         hired_date: staff?.hired_date?.slice(0, 10) ?? '',
     });
+
+    // Only the two allowed roles. If an existing staff has an older position
+    // (e.g. Front Desk), keep it visible so the edit form doesn't go blank.
+    const roleOptions = staff?.position && !ROLES.includes(staff.position) ? [...ROLES, staff.position] : ROLES;
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
@@ -322,7 +325,7 @@ function StaffModal({ staff, positions, onClose }: { staff: Staff | null; positi
                             <label className={label}>Position</label>
                             <select value={data.position} onChange={(e) => setData('position', e.target.value)} className={input}>
                                 <option value="">Select a position</option>
-                                {positions.map((p) => (
+                                {roleOptions.map((p) => (
                                     <option key={p} value={p}>
                                         {p}
                                     </option>
@@ -409,6 +412,59 @@ function DeleteModal({ staff, onClose }: { staff: Staff; onClose: () => void }) 
                     >
                         <Trash2 className="w-4 h-4" />
                         {processing ? 'Deleting...' : 'Delete'}
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function ResetPasswordModal({ staff, onClose }: { staff: Staff; onClose: () => void }) {
+    const [processing, setProcessing] = useState(false);
+
+    const confirmReset = () => {
+        router.post(
+            `/admin/staff/${staff.staff_id}/reset-password`,
+            {},
+            {
+                preserveScroll: true,
+                onStart: () => setProcessing(true),
+                onFinish: () => setProcessing(false),
+                onSuccess: () => onClose(),
+            },
+        );
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="relative bg-white rounded-2xl w-full max-w-sm p-6 text-center">
+                <button onClick={onClose} aria-label="Close" className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-600">
+                    <X className="w-4 h-4" />
+                </button>
+
+                <div className="w-14 h-14 rounded-full bg-amber-50 flex items-center justify-center mx-auto mb-4">
+                    <div className="w-8 h-8 rounded-full bg-amber-500 text-white flex items-center justify-center">
+                        <KeyRound className="w-4 h-4" />
+                    </div>
+                </div>
+
+                <h2 className="text-base font-semibold text-neutral-900 mb-2">Reset password for {staff.user.full_name}?</h2>
+                <p className="text-sm text-neutral-500 mb-6">
+                    A new temporary password will be generated. Their old password will stop working right away.
+                </p>
+
+                <div className="flex gap-3">
+                    <button onClick={onClose} className="flex-1 py-2.5 rounded-lg bg-neutral-100 text-sm font-medium text-neutral-700 hover:bg-neutral-200">
+                        Cancel
+                    </button>
+                    <button
+                        onClick={confirmReset}
+                        disabled={processing}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
+                        style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                    >
+                        <KeyRound className="w-4 h-4" />
+                        {processing ? 'Resetting...' : 'Reset password'}
                     </button>
                 </div>
             </div>

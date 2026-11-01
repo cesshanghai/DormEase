@@ -144,8 +144,15 @@ const resolvePhotoUrl = (photoUrl: string | null | undefined): string | null => 
     const value = photoUrl.trim();
     if (!value) return null;
 
-    // Preserve absolute URLs and data/blob URLs.
-    if (/^(https?:|data:|blob:)/i.test(value)) return value;
+    // Keep data/blob URLs as they are.
+    if (/^(data:|blob:)/i.test(value)) return value;
+
+    // Uploads saved with a full address (e.g. http://192.168.0.236:8000/storage/...) only load on that
+    // exact host. Keep just the /storage/... part so it works from any address.
+    if (/^https?:\/\//i.test(value)) {
+        const i = value.indexOf('/storage/');
+        return i !== -1 ? value.slice(i) : value;
+    }
 
     // Normalize paths already beginning with /storage or storage/.
     if (value.startsWith('/storage/')) return value;

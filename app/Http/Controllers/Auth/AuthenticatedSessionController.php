@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Auth;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\Auth\LoginRequest;
+use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -59,6 +60,7 @@ class AuthenticatedSessionController extends Controller
 
     /**
      * Handle admin/staff login.
+     * Admins go to the admin dashboard, staff go to their own portal.
      */
     public function storeAdmin(LoginRequest $request): RedirectResponse
     {
@@ -78,7 +80,7 @@ class AuthenticatedSessionController extends Controller
 
         $request->session()->regenerate();
 
-        return redirect()->intended(route('admin.dashboard', absolute: false));
+        return $this->redirectToHome($request, $user);
     }
 
     /**
@@ -86,11 +88,39 @@ class AuthenticatedSessionController extends Controller
      */
     public function destroy(Request $request): RedirectResponse
     {
+        $role = $request->user()?->role;
+
         Auth::guard('web')->logout();
 
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        return redirect('/');
+        // Admin and staff go back to their own login page; tenants to the main one.
+        return redirect(in_array($role, ['admin', 'staff']) ? '/admin/login' : '/');
+    }
+
+    /**
+     * Send the user to their own area. A saved "intended" URL is only honoured
+     * when it belongs to that area, so a staff member is never sent to an
+     * admin page they cannot open.
+     */
+    private function redirectToHome(Request $request, User $user): RedirectResponse
+    {
+        $isStaff = $user->role === 'staff';
+
+        $home = $isStaff
+            ? route('staff.tasks', absolute: false)
+            : route('admin.dashboard', absolute: false);
+
+        $area = $isStaff ? '/staff' : '/admin';
+
+        $intended = $request->session()->pull('url.intended');
+        $path = $intended ? (parse_url($intended, PHP_URL_PATH) ?: '') : '';
+
+        if ($path !== '' && str_starts_with($path, $area)) {
+            return redirect($intended);
+        }
+
+        return redirect($home);
     }
 }

@@ -116,7 +116,7 @@ function PasswordInput(props: Omit<InputHTMLAttributes<HTMLInputElement>, 'type'
                 aria-label={show ? 'Hide password' : 'Show password'}
                 className="absolute inset-y-0 right-0 flex w-11 items-center justify-center rounded-r-lg text-neutral-400 hover:text-neutral-600"
             >
-                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {show ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
             </button>
         </div>
     );

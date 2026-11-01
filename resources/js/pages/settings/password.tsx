@@ -32,7 +32,7 @@ function PasswordInput({
                 aria-label={show ? 'Hide password' : 'Show password'}
                 className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-400 hover:text-neutral-600"
             >
-                {show ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                {show ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
             </button>
         </div>
     );

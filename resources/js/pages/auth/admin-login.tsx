@@ -1,4 +1,4 @@
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import { type FormDataConvertible } from '@inertiajs/core';
 import {
     ArrowRight,
@@ -133,6 +133,13 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                         dormitory portal
                     </p>
 
+                    {/* STATUS MESSAGE (e.g. after password reset) */}
+                    {status && (
+                        <div className="mb-4 rounded-lg bg-emerald-50 px-3 py-2.5 text-center text-sm font-medium text-emerald-600">
+                            {status}
+                        </div>
+                    )}
+
                     {/* LOGIN FORM */}
                     <form onSubmit={submit} className="space-y-4">
 
@@ -176,12 +183,12 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                                     Password
                                 </label>
 
-                                <a
-                                    href="#"
+                                <Link
+                                    href="/admin/forgot-password"
                                     className="text-xs font-medium text-rose-500 hover:text-rose-600"
                                 >
-                                    Forget password?
-                                </a>
+                                    Forgot password?
+                                </Link>
                             </div>
 
                             <div className="relative">
@@ -276,13 +283,6 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                             )}
                         </button>
                     </form>
-
-                    {/* STATUS MESSAGE */}
-                    {status && (
-                        <div className="mt-4 text-center text-sm font-medium text-emerald-600">
-                            {status}
-                        </div>
-                    )}
 
                     {/* HELP BOX */}
                     <div className="mt-5 flex items-center justify-between rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-xs">

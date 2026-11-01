@@ -11,13 +11,16 @@ use App\Http\Controllers\Admin\RoomController;
 use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Admin\StaffController;
 use App\Http\Controllers\Admin\TenantController;
+use App\Http\Controllers\Auth\AdminPasswordResetController;
 use App\Http\Controllers\RoomPortalController;
+use App\Http\Controllers\Staff\TaskController as StaffTaskController;
 use App\Http\Controllers\Tenant\DashboardController as TenantDashboardController;
 use App\Http\Controllers\Tenant\PaymentProofController;
 use App\Http\Controllers\Tenant\ReportController;
 use App\Http\Controllers\Tenant\SetPasswordController;
 use App\Http\Controllers\Tenant\PaymentSignatureController;
 use App\Http\Middleware\EnsurePasswordIsSet;
+use App\Http\Middleware\StaffOnly;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
@@ -39,8 +42,8 @@ Route::prefix('portal/room')->name('portal.room.')->group(function () {
 Route::get('/portal/announcements', [RoomPortalController::class, 'announcements'])
     ->name('portal.announcements');
 
-// Admin & Staff
-Route::middleware(['auth', 'role:admin,staff'])
+// Admin (staff now have their own portal, see "Staff portal" below)
+Route::middleware(['auth', 'role:admin'])
     ->prefix('admin')
     ->name('admin.')
     ->group(function () {
@@ -111,7 +114,7 @@ Route::middleware(['auth', 'role:admin,staff'])
         Route::delete('maintenance/{maintenance}', [MaintenanceController::class, 'destroy'])
             ->name('maintenance.destroy');
 
-        // Admin/staff announcements management
+        // Announcements management
         Route::get('announcements', [AnnouncementController::class, 'index'])
             ->name('announcements');
 
@@ -125,7 +128,7 @@ Route::middleware(['auth', 'role:admin,staff'])
             ->name('announcements.destroy');
     });
 
-// Admin only
+// Admin only (staff management and settings)
 Route::middleware(['auth', 'role:admin'])
     ->prefix('admin')
     ->name('admin.')
@@ -137,7 +140,7 @@ Route::middleware(['auth', 'role:admin'])
         Route::post('staff/{staff}/reset-password', [StaffController::class, 'resetPassword'])
             ->name('staff.reset-password');
 
-        // Settings: authorized signature for official receipts
+        // Settings: account, password and authorized signature for official receipts
         Route::get('settings', [SettingsController::class, 'index'])
             ->name('settings');
 
@@ -146,6 +149,25 @@ Route::middleware(['auth', 'role:admin'])
 
         Route::delete('settings/signature', [SettingsController::class, 'removeSignature'])
             ->name('settings.signature.remove');
+    });
+
+// Staff portal (caretakers, maintenance, front desk)
+Route::middleware([StaffOnly::class])
+    ->prefix('staff')
+    ->name('staff.')
+    ->group(function () {
+        Route::get('/', fn () => redirect()->route('staff.tasks'));
+
+        Route::get('tasks', [StaffTaskController::class, 'index'])
+            ->name('tasks');
+
+        Route::post('tasks/{id}/start', [StaffTaskController::class, 'start'])
+            ->whereNumber('id')
+            ->name('tasks.start');
+
+        Route::post('tasks/{id}/resolve', [StaffTaskController::class, 'resolve'])
+            ->whereNumber('id')
+            ->name('tasks.resolve');
     });
 
 // Tenant
@@ -179,6 +201,23 @@ Route::middleware(['auth', 'role:tenant'])
                 ->whereNumber('payment');
         });
     });
+
+// Admin forgot password (email reset link)
+Route::middleware('guest')->group(function () {
+    Route::get('/admin/forgot-password', [AdminPasswordResetController::class, 'create'])
+        ->name('admin.password.forgot');
+
+    Route::post('/admin/forgot-password', [AdminPasswordResetController::class, 'store'])
+        ->middleware('throttle:5,1')
+        ->name('admin.password.email');
+
+    Route::get('/admin/reset-password/{token}', [AdminPasswordResetController::class, 'edit'])
+        ->name('admin.password.reset');
+
+    Route::post('/admin/reset-password', [AdminPasswordResetController::class, 'update'])
+        ->middleware('throttle:5,1')
+        ->name('admin.password.update');
+});
 
 require __DIR__.'/settings.php';
 require __DIR__.'/auth.php';

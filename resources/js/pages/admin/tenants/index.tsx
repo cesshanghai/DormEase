@@ -168,6 +168,7 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
     const [modal, setModal] = useState<{ open: boolean; tenant: Tenant | null }>({ open: false, tenant: null });
     const [creds, setCreds] = useState<Credentials | null>(credentials ?? null);
     const [deleting, setDeleting] = useState<Tenant | null>(null);
+    const [resetting, setResetting] = useState<Tenant | null>(null);
 
     useEffect(() => {
         setCreds(credentials ?? null);
@@ -183,12 +184,6 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
             },
             { preserveState: true, replace: true },
         );
-    };
-
-    const resetPassword = (t: Tenant) => {
-        if (confirm(`Generate a new temporary password for ${t.user.full_name}? Their old password will stop working.`)) {
-            router.post(`/admin/tenants/${t.tenant_id}/reset-password`, {}, { preserveScroll: true });
-        }
     };
 
     return (
@@ -365,7 +360,7 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
                                         <div className="flex items-center justify-end gap-1.5">
                                             <button
                                                 title="Reset password"
-                                                onClick={() => resetPassword(t)}
+                                                onClick={() => setResetting(t)}
                                                 className="p-1.5 rounded-md hover:bg-amber-50 text-amber-600"
                                             >
                                                 <KeyRound className="w-4 h-4" />
@@ -430,6 +425,8 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
             )}
 
             {deleting && <DeleteModal tenant={deleting} onClose={() => setDeleting(null)} />}
+
+            {resetting && <ResetPasswordModal tenant={resetting} onClose={() => setResetting(null)} />}
 
             {creds && <CredentialsModal creds={creds} onClose={() => setCreds(null)} />}
         </AdminLayout>
@@ -991,6 +988,66 @@ function DeleteModal({ tenant, onClose }: { tenant: Tenant; onClose: () => void 
                     >
                         <Trash2 className="w-4 h-4" />
                         {processing ? 'Deleting...' : 'Delete'}
+                    </button>
+                </div>
+            </div>
+        </div>
+    );
+}
+
+function ResetPasswordModal({ tenant, onClose }: { tenant: Tenant; onClose: () => void }) {
+    const [processing, setProcessing] = useState(false);
+
+    const confirmReset = () => {
+        router.post(
+            `/admin/tenants/${tenant.tenant_id}/reset-password`,
+            {},
+            {
+                preserveScroll: true,
+                onStart: () => setProcessing(true),
+                onFinish: () => setProcessing(false),
+                onSuccess: () => onClose(),
+            },
+        );
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="relative bg-white rounded-2xl w-full max-w-sm p-6 text-center">
+                <button
+                    onClick={onClose}
+                    aria-label="Close"
+                    className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-600"
+                >
+                    <X className="w-4 h-4" />
+                </button>
+
+                <div className="w-14 h-14 rounded-full bg-amber-50 flex items-center justify-center mx-auto mb-4">
+                    <div className="w-8 h-8 rounded-full bg-amber-500 text-white flex items-center justify-center">
+                        <KeyRound className="w-4 h-4" />
+                    </div>
+                </div>
+
+                <h2 className="text-base font-semibold text-neutral-900 mb-2">Reset password for {tenant.user.full_name}?</h2>
+                <p className="text-sm text-neutral-500 mb-6">
+                    A new temporary password will be generated. Their old password will stop working right away.
+                </p>
+
+                <div className="flex gap-3">
+                    <button
+                        onClick={onClose}
+                        className="flex-1 py-2.5 rounded-lg bg-neutral-100 text-sm font-medium text-neutral-700 hover:bg-neutral-200"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        onClick={confirmReset}
+                        disabled={processing}
+                        className="flex-1 flex items-center justify-center gap-1.5 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
+                        style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                    >
+                        <KeyRound className="w-4 h-4" />
+                        {processing ? 'Resetting...' : 'Reset password'}
                     </button>
                 </div>
             </div>
