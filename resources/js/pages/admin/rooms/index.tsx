@@ -51,6 +51,7 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
     const [status, setStatus] = useState(filters.status ?? 'all');
     const [showAdd, setShowAdd] = useState(false);
     const [qrRoom, setQrRoom] = useState<Room | null>(null);
+    const [deleteTarget, setDeleteTarget] = useState<Room | null>(null);
 
     const applyFilters = (nextSearch: string, nextStatus: string) => {
         router.get(
@@ -58,12 +59,6 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
             { search: nextSearch || undefined, status: nextStatus !== 'all' ? nextStatus : undefined },
             { preserveState: true, replace: true },
         );
-    };
-
-    const deleteRoom = (room: Room) => {
-        if (confirm(`Delete room ${room.room_number}? This cannot be undone.`)) {
-            router.delete(`/admin/rooms/${room.room_id}`);
-        }
     };
 
     return (
@@ -181,12 +176,14 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
                                         </button>
                                         <Link
                                             href={`/admin/rooms/${room.room_id}/edit`}
+                                            title="Edit"
                                             className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
                                         >
                                             <Pencil className="w-4 h-4" />
                                         </Link>
                                         <button
-                                            onClick={() => deleteRoom(room)}
+                                            title="Delete"
+                                            onClick={() => setDeleteTarget(room)}
                                             className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
                                         >
                                             <Trash2 className="w-4 h-4" />
@@ -227,7 +224,72 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
 
             {showAdd && <AddRoomModal onClose={() => setShowAdd(false)} />}
             {qrRoom && <QrModal room={qrRoom} baseUrl={base_url} onClose={() => setQrRoom(null)} />}
+            {deleteTarget && <DeleteRoomModal room={deleteTarget} onClose={() => setDeleteTarget(null)} />}
         </AdminLayout>
+    );
+}
+
+function DeleteRoomModal({ room, onClose }: { room: Room; onClose: () => void }) {
+    const [processing, setProcessing] = useState(false);
+    const hasTenants = room.tenants_count > 0;
+
+    const confirmDelete = () => {
+        router.delete(`/admin/rooms/${room.room_id}`, {
+            preserveScroll: true,
+            onStart: () => setProcessing(true),
+            onFinish: () => {
+                setProcessing(false);
+                onClose();
+            },
+        });
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="relative bg-white rounded-2xl w-full max-w-sm p-6 text-center">
+                <button
+                    onClick={onClose}
+                    disabled={processing}
+                    aria-label="Close"
+                    className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-600"
+                >
+                    <X className="w-4 h-4" />
+                </button>
+
+                <div className="mx-auto w-12 h-12 rounded-full bg-rose-50 flex items-center justify-center">
+                    <Trash2 className="w-5 h-5 text-rose-500" />
+                </div>
+
+                <h2 className="text-lg font-semibold text-neutral-900 mt-4">Delete room {room.room_number}?</h2>
+                <p className="text-sm text-neutral-500 mt-1">
+                    This action cannot be undone. The room will be permanently removed from the inventory.
+                </p>
+
+                {hasTenants && (
+                    <div className="mt-4 rounded-lg bg-amber-50 border border-amber-200 px-3 py-2 text-xs text-amber-700 text-left">
+                        This room still has {room.tenants_count} active tenant{room.tenants_count > 1 ? 's' : ''} assigned.
+                        Please reassign them before deleting.
+                    </div>
+                )}
+
+                <div className="mt-6 flex gap-3">
+                    <button
+                        onClick={onClose}
+                        disabled={processing}
+                        className="flex-1 py-2.5 rounded-lg border border-neutral-300 text-sm text-neutral-600 hover:bg-neutral-50 disabled:opacity-60"
+                    >
+                        Cancel
+                    </button>
+                    <button
+                        onClick={confirmDelete}
+                        disabled={processing || hasTenants}
+                        className="flex-1 py-2.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white text-sm font-medium disabled:opacity-60 disabled:cursor-not-allowed"
+                    >
+                        {processing ? 'Deleting...' : 'Delete'}
+                    </button>
+                </div>
+            </div>
+        </div>
     );
 }
 
