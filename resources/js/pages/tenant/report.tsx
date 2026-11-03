@@ -41,7 +41,7 @@ const categoryIcon: Record<string, typeof Droplet> = {
 const MAX_DESC = 300;
 
 /* ---------------------------------------------------------------------
-   Auto-detect the category from the description.
+   Offline fallback: used only if the /tenant/report/suggest request fails.
    Each keyword is matched at the START of a word, so "leak" also matches
    "leaks" / "leaking", and "light" matches "lights" (but not "flight").
    English and Tagalog words are both included. Add more words any time.
@@ -104,12 +104,14 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
     // true once the tenant taps a category themselves; auto-detect then stays out of the way
     const [manualCategory, setManualCategory] = useState(false);
     const [autoDetected, setAutoDetected] = useState(false);
+    const [suggestSource, setSuggestSource] = useState<'ai' | 'rules' | null>(null);
     const cameraRef = useRef<HTMLInputElement>(null);
     const galleryRef = useRef<HTMLInputElement>(null);
 
     const { data, setData, post, processing, errors, reset } = useForm({
         photo: null as File | null,
         category: '',
+        ai_suggested_category: '',
         description: '',
     });
 
@@ -118,6 +120,49 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
             if (preview) URL.revokeObjectURL(preview);
         };
     }, [preview]);
+
+    // Ask the server for a suggestion ~600ms after the resident stops typing.
+    useEffect(() => {
+        if (manualCategory) return;
+
+        const text = data.description.trim();
+
+        const apply = (category: string | null, source: 'ai' | 'rules' | null) => {
+            setData((d) => ({ ...d, category: category ?? '', ai_suggested_category: category ?? '' }));
+            setAutoDetected(!!category);
+            setSuggestSource(category ? source : null);
+            if (category) setLocalError('');
+        };
+
+        if (text.length < 10) {
+            if (autoDetected) apply(null, null);
+            return;
+        }
+
+        const controller = new AbortController();
+        const timer = setTimeout(async () => {
+            // Show the keyword suggestion right away, then upgrade it if the AI answers.
+            const local = detectCategory(text, categories);
+            if (local) apply(local, 'rules');
+
+            try {
+                const res = await fetch(`/tenant/report/suggest?description=${encodeURIComponent(text)}`, {
+                    headers: { Accept: 'application/json' },
+                    signal: controller.signal,
+                });
+                if (!res.ok) throw new Error('suggest failed');
+                const json = await res.json();
+                apply(json.category ?? null, json.source ?? null);
+            } catch {
+                // Server unreachable: the keyword suggestion shown above stays.
+            }
+        }, 600);
+
+        return () => {
+            clearTimeout(timer);
+            controller.abort();
+        };
+    }, [data.description, manualCategory]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const pickFile = (file: File | undefined) => {
         if (!file) return;
@@ -137,17 +182,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
     };
 
     const onDescriptionChange = (value: string) => {
-        const description = value.slice(0, MAX_DESC);
-
-        if (manualCategory) {
-            setData('description', description);
-            return;
-        }
-
-        const detected = detectCategory(description, categories);
-        setData((d) => ({ ...d, description, category: detected ?? '' }));
-        setAutoDetected(!!detected);
-        if (detected) setLocalError('');
+        setData('description', value.slice(0, MAX_DESC));
     };
 
     const chooseCategory = (c: string) => {
@@ -170,6 +205,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                 setStep(1);
                 setManualCategory(false);
                 setAutoDetected(false);
+                setSuggestSource(null);
             },
         });
     };
@@ -447,7 +483,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                     </p>
                                                     {autoDetected && data.category && (
                                                         <span className="flex items-center gap-1 text-[11px] px-2 py-0.5 rounded-full bg-rose-100 text-[#9d234d]">
-                                                            <Wand2 className="w-3 h-3" /> Auto-detected
+                                                            <Wand2 className="w-3 h-3" /> {suggestSource === 'ai' ? 'AI suggested' : 'Auto-detected'}
                                                         </span>
                                                     )}
                                                 </div>

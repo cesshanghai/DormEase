@@ -191,6 +191,11 @@ Route::middleware(['auth', 'role:tenant'])
             Route::get('/report', [ReportController::class, 'create'])
                 ->name('report');
 
+            // AI-assisted category suggestion (falls back to keyword rules)
+            Route::get('/report/suggest', [ReportController::class, 'suggest'])
+                ->middleware('throttle:30,1')
+                ->name('report.suggest');
+
             Route::post('/report', [ReportController::class, 'store'])
                 ->name('report.store');
 
