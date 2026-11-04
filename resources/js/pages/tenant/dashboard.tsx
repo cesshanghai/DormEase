@@ -12,6 +12,7 @@ import {
     Eye,
     FileText,
     Heart,
+    History,
     KeyRound,
     LoaderCircle,
     LogOut,
@@ -50,6 +51,7 @@ interface Props {
     room?: { number: string; bed: string; occupied: number; capacity: number } | null;
     rent?: { amount: number; status: 'pending' | 'review' | 'paid' } | null;
     payment?: TenantPayment | null;
+    payments?: TenantPayment[];
     address?: string | null;
     announcements?: Announcement[];
     authorizedSignature?: string | null;
@@ -74,6 +76,13 @@ interface Notice {
 }
 
 const maroon = 'linear-gradient(135deg, #862846 0%, #5a1029 100%)';
+
+const historyBadge = {
+    paid: { text: 'PAID', cls: 'bg-emerald-50 text-emerald-600' },
+    pending: { text: 'PENDING', cls: 'bg-amber-50 text-amber-600' },
+    overdue: { text: 'OVERDUE', cls: 'bg-rose-50 text-rose-600' },
+    rejected: { text: 'REJECTED', cls: 'bg-rose-50 text-rose-600' },
+} as const;
 
 const fmtLong = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'long', day: '2-digit', year: 'numeric' });
 const fmtShort = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
@@ -281,6 +290,7 @@ export default function Dashboard({
     room = null,
     rent = null,
     payment = null,
+    payments = [],
     address = null,
     announcements = [],
     authorizedSignature = null,
@@ -292,6 +302,26 @@ export default function Dashboard({
 
     const [modal, setModal] = useState<'upload' | 'view' | 'receipt' | 'sign' | null>(null);
     const [showAll, setShowAll] = useState(false);
+    const [showAllHistory, setShowAllHistory] = useState(false);
+    const [activeId, setActiveId] = useState<number | null>(null);
+
+    // The payment the open modal is about: a history row if one was picked, else the latest.
+    const active = payments.find((p) => p.payment_id === activeId) ?? payment;
+
+    const openFor = (p: TenantPayment | null, m: 'view' | 'receipt' | 'sign') => {
+        setActiveId(p?.payment_id ?? null);
+        setModal(m);
+    };
+
+    const openUpload = () => {
+        setActiveId(null);
+        setModal('upload');
+    };
+
+    const closeModal = () => {
+        setModal(null);
+        setActiveId(null);
+    };
 
     // Work out the rent status from the latest payment (falls back to the old `rent` prop).
     const rentKey: 'pending' | 'review' | 'paid' | 'overdue' = payment
@@ -315,6 +345,7 @@ export default function Dashboard({
     const canUpload = rentKey === 'pending' || rentKey === 'overdue';
 
     const shown = showAll ? announcements : announcements.slice(0, 3);
+    const historyShown = showAllHistory ? payments : payments.slice(0, 5);
 
     // Notifications are built from what the tenant already sees: rent status and announcements.
     const notices: Notice[] = [];
@@ -401,8 +432,10 @@ export default function Dashboard({
     const handleAction = (action: NoticeAction) => {
         if (action === 'announcements') {
             document.getElementById('announcements')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (action === 'upload') {
+            openUpload();
         } else {
-            setModal(action);
+            openFor(payment, action);
         }
     };
 
@@ -477,7 +510,7 @@ export default function Dashboard({
 
                             {canUpload && (
                                 <button
-                                    onClick={() => setModal('upload')}
+                                    onClick={openUpload}
                                     className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 py-2 text-xs font-medium text-[#862846] hover:bg-rose-100"
                                 >
                                     <Upload className="h-3.5 w-3.5" /> Upload Proof
@@ -485,7 +518,7 @@ export default function Dashboard({
                             )}
                             {rentKey === 'review' && (
                                 <button
-                                    onClick={() => setModal('view')}
+                                    onClick={() => openFor(payment, 'view')}
                                     className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100"
                                 >
                                     <Eye className="h-3.5 w-3.5" /> View Proof
@@ -493,7 +526,7 @@ export default function Dashboard({
                             )}
                             {rentKey === 'paid' && (
                                 <button
-                                    onClick={() => setModal('receipt')}
+                                    onClick={() => openFor(payment, 'receipt')}
                                     className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
                                 >
                                     <Receipt className="h-3.5 w-3.5" /> View Receipt
@@ -523,7 +556,7 @@ export default function Dashboard({
                                     <p className="mb-1.5 text-[11px] uppercase tracking-wide text-neutral-400">Proof of payment</p>
                                     {payment.proof_image_url ? (
                                         <button
-                                            onClick={() => setModal('view')}
+                                            onClick={() => openFor(payment, 'view')}
                                             className="block w-full overflow-hidden rounded-lg border border-neutral-200 bg-neutral-50"
                                         >
                                             <img src={payment.proof_image_url} alt="Proof of payment" className="h-24 w-full object-cover" />
@@ -545,7 +578,7 @@ export default function Dashboard({
                                         </div>
                                     ) : (
                                         <button
-                                            onClick={() => setModal('sign')}
+                                            onClick={() => openFor(payment, 'sign')}
                                             className="flex h-24 w-full flex-col items-center justify-center gap-1 rounded-lg border border-dashed border-[#862846]/40 bg-rose-50 text-xs font-medium text-[#862846] hover:bg-rose-100"
                                         >
                                             <PenLine className="h-4 w-4" />
@@ -560,7 +593,7 @@ export default function Dashboard({
                                     {payment.payment_method} · {rentKey === 'review' ? 'Waiting for admin approval' : badge.text.toLowerCase()}
                                 </span>
                                 {payment.tenant_signature && (
-                                    <button onClick={() => setModal('sign')} className="font-medium text-[#862846] hover:underline">
+                                    <button onClick={() => openFor(payment, 'sign')} className="font-medium text-[#862846] hover:underline">
                                         Re-sign
                                     </button>
                                 )}
@@ -570,9 +603,10 @@ export default function Dashboard({
                 </div>
 
                 {/* Announcements */}
+                <aside className="mt-6 space-y-4 lg:col-span-2 lg:mt-0 lg:self-start">
                 <section
                     id="announcements"
-                    className="mt-6 scroll-mt-20 lg:col-span-2 lg:mt-0 lg:self-start lg:rounded-2xl lg:border lg:border-neutral-200 lg:bg-white lg:p-5"
+                    className="scroll-mt-20 lg:rounded-2xl lg:border lg:border-neutral-200 lg:bg-white lg:p-5"
                 >
                     <div className="flex items-center justify-between">
                         <h2 className="flex items-center gap-1.5 text-base font-semibold text-neutral-900">
@@ -601,39 +635,105 @@ export default function Dashboard({
                         <Heart className="h-3 w-3" /> Curated with care for your peaceful stay
                     </p>
                 </section>
+
+                {/* Payment history */}
+                {payments.length > 0 && (
+                    <section className="rounded-2xl border border-neutral-200 bg-white p-4">
+                        <div className="mb-1 flex items-center justify-between">
+                            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
+                                <History className="h-4 w-4 text-[#862846]" /> Payment History
+                            </h2>
+                            {payments.length > 5 && (
+                                <button
+                                    onClick={() => setShowAllHistory(!showAllHistory)}
+                                    className="flex items-center text-xs font-medium text-[#862846]"
+                                >
+                                    {showAllHistory ? 'Show less' : 'View all'} <ChevronRight className="h-3.5 w-3.5" />
+                                </button>
+                            )}
+                        </div>
+
+                        <ul className="divide-y divide-neutral-100 lg:max-h-[26rem] lg:overflow-y-auto">
+                            {historyShown.map((p) => {
+                                const inReview = p.status === 'pending' && !!p.proof_image_url;
+                                const b = inReview ? { text: 'IN REVIEW', cls: 'bg-sky-50 text-sky-600' } : historyBadge[p.status];
+                                const month = new Date(p.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                                return (
+                                    <li key={p.payment_id} className="flex items-center gap-3 py-3">
+                                        <div className="min-w-0 flex-1">
+                                            <div className="flex items-center gap-2">
+                                                <p className="truncate text-sm font-medium text-neutral-900">{month}</p>
+                                                <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${b.cls}`}>{b.text}</span>
+                                            </div>
+                                            <p className="text-[11px] text-neutral-400">
+                                                {p.payment_method} ·{' '}
+                                                {p.status === 'paid' && p.payment_date
+                                                    ? `Paid ${fmtShort(p.payment_date)}`
+                                                    : `Due ${fmtShort(p.due_date)}`}
+                                            </p>
+                                            {p.status === 'rejected' && p.rejection_reason && (
+                                                <p className="mt-0.5 text-[11px] text-rose-600">{p.rejection_reason}</p>
+                                            )}
+                                        </div>
+
+                                        <div className="text-right">
+                                            <p className="text-sm font-semibold text-neutral-900">
+                                                ₱{Number(p.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                            </p>
+                                            {p.status === 'paid' && (
+                                                <button
+                                                    onClick={() => openFor(p, 'receipt')}
+                                                    className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+                                                >
+                                                    <Receipt className="h-3 w-3" /> Receipt
+                                                </button>
+                                            )}
+                                            {inReview && (
+                                                <button
+                                                    onClick={() => openFor(p, 'view')}
+                                                    className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 hover:underline"
+                                                >
+                                                    <Eye className="h-3 w-3" /> Proof
+                                                </button>
+                                            )}
+                                        </div>
+                                    </li>
+                                );
+                            })}
+                        </ul>
+                    </section>
+                )}
+                </aside>
             </main>
 
-            {modal === 'upload' && <UploadModal address={address} onClose={() => setModal(null)} />}
+            {modal === 'upload' && <UploadModal address={address} onClose={closeModal} />}
 
-            {modal === 'view' && payment?.proof_image_url && (
-                <Modal title="Your Proof of Payment" onClose={() => setModal(null)}>
+            {modal === 'view' && active?.proof_image_url && (
+                <Modal title="Your Proof of Payment" onClose={closeModal}>
                     <img
-                        src={payment.proof_image_url}
+                        src={active.proof_image_url}
                         alt="Proof of payment"
                         className="max-h-80 w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain"
                     />
                     <p className="mt-3 text-xs text-neutral-500">
-                        {payment.payment_method} · ₱{Number(payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })} · Due{' '}
-                        {fmtShort(payment.due_date)}
+                        {active.payment_method} · ₱{Number(active.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })} · Due{' '}
+                        {fmtShort(active.due_date)}
                     </p>
-                    <button
-                        onClick={() => setModal(null)}
-                        className="mt-4 w-full rounded-lg border border-neutral-300 py-2.5 text-sm text-neutral-600"
-                    >
+                    <button onClick={closeModal} className="mt-4 w-full rounded-lg border border-neutral-300 py-2.5 text-sm text-neutral-600">
                         Close
                     </button>
                 </Modal>
             )}
 
-            {modal === 'sign' && payment && <SignModal payment={payment} onClose={() => setModal(null)} />}
+            {modal === 'sign' && active && <SignModal payment={active} onClose={closeModal} />}
 
-            {modal === 'receipt' && payment && (
+            {modal === 'receipt' && active && (
                 <ReceiptModal
-                    payment={payment}
+                    payment={active}
                     fullName={fullName}
                     address={address}
                     signature={authorizedSignature}
-                    onClose={() => setModal(null)}
+                    onClose={closeModal}
                     onSign={() => setModal('sign')}
                 />
             )}
@@ -815,14 +915,23 @@ function ReceiptModal({
                     </div>
                     <div className="flex gap-2">
                         <span className="shrink-0 text-neutral-600">in partial/full payment of</span>
-                        <span className={`${line} flex-1`}>
-                            Rent of {forMonth} ({payment.payment_method})
-                        </span>
+                        <span className={`${line} flex-1`}>Rent of {forMonth}</span>
+                    </div>
+                    {/* Second line under "in partial/full payment of", like the paper receipt */}
+                    <div className="flex gap-2">
+                        <span className={`${line} min-h-6 flex-1`}>{payment.payment_method}</span>
                     </div>
                     <div className="flex items-center gap-2">
                         <span className="shrink-0 text-neutral-600">₱</span>
                         <span className={`${line} flex-1 text-base font-semibold`}>{amount}</span>
                     </div>
+                </div>
+
+                {/* Printer / BIR authority footer, as printed at the bottom of the paper receipt */}
+                <div className="mt-4 border-t border-dotted border-neutral-400 pt-1.5 text-[9px] leading-tight text-neutral-500">
+                    <p>ORAZA PRINTING PRESS, Urdaneta City</p>
+                    <p>BIR Auth. No. OCN 4AU0000701327 9-01-10</p>
+                    <p>25 Bkts. (50x2) SN: 0001-1250</p>
                 </div>
 
                 <div className="mt-7 flex items-end justify-between gap-3">

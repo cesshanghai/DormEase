@@ -81,6 +81,7 @@ class PaymentController extends Controller
                     'address' => $t->address,
                 ])
                 ->values(),
+            'unpaid' => $this->unpaidTenants($start, $end),
             'filters' => $request->only(['search', 'status', 'month']),
             'currentMonth' => $month,
             'summary' => [
@@ -98,6 +99,58 @@ class PaymentController extends Controller
             'authorizedSignature' => SettingsController::signature(),
             'status' => session('status'),
         ]);
+    }
+
+    /**
+     * Tenants who have not paid for the selected month: either no bill exists yet,
+     * or their bill is still pending / overdue / rejected.
+     *
+     * The list is always returned as a plain array (->values()->all()) so Inertia
+     * sends JSON [] and not an object.
+     */
+    private function unpaidTenants(Carbon $start, Carbon $end): array
+    {
+        // Every bill due this month, grouped per tenant.
+        $billsByTenant = Payment::whereBetween('due_date', [$start, $end])
+            ->orderByDesc('payment_id')
+            ->get()
+            ->groupBy('tenant_id');
+
+        // The most recent amount each tenant was billed, used when no bill exists yet.
+        $lastAmount = Payment::select('tenant_id', 'amount')
+            ->orderByDesc('due_date')
+            ->orderByDesc('payment_id')
+            ->get()
+            ->unique('tenant_id')
+            ->pluck('amount', 'tenant_id');
+
+        return TenantProfile::with(['user:user_id,full_name,contact_number', 'room:room_id,room_number'])
+            ->whereIn('status', ['active', 'pending'])
+            ->get()
+            ->map(function ($t) use ($billsByTenant, $lastAmount, $start) {
+                $bills = $billsByTenant->get($t->tenant_id, collect());
+
+                // Already paid for this month, so not on the unpaid list.
+                if ($bills->contains('status', 'paid')) {
+                    return null;
+                }
+
+                $bill = $bills->first(); // newest unpaid bill, or null when no bill exists
+
+                return [
+                    'tenant_id' => $t->tenant_id,
+                    'name' => $t->user?->full_name ?? 'Unknown',
+                    'contact_number' => $t->user?->contact_number,
+                    'room' => $t->room?->room_number,
+                    'amount' => (string) ($bill?->amount ?? $lastAmount->get($t->tenant_id, 0)),
+                    'due_date' => $bill ? Carbon::parse($bill->due_date)->toDateString() : $start->toDateString(),
+                    'payment_id' => $bill?->payment_id,
+                    'has_proof' => (bool) ($bill?->proof_image_url),
+                ];
+            })
+            ->filter()
+            ->values()
+            ->all();
     }
 
     public function store(Request $request): RedirectResponse

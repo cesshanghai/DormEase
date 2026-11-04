@@ -23,6 +23,7 @@ class DashboardController extends Controller
         $rent = null;
         $payment = null;
         $paymentData = null;
+        $payments = [];
 
         if ($profile && $profile->room) {
             $room = [
@@ -35,10 +36,13 @@ class DashboardController extends Controller
         }
 
         if ($profile) {
-            $payment = Payment::where('tenant_id', $profile->tenant_id)
+            $history = Payment::where('tenant_id', $profile->tenant_id)
                 ->orderByDesc('due_date')
                 ->orderByDesc('payment_id')
-                ->first();
+                ->limit(24)
+                ->get();
+
+            $payment = $history->first();
 
             if ($payment) {
                 $rent = [
@@ -50,30 +54,41 @@ class DashboardController extends Controller
                     },
                 ];
 
-                $paymentData = [
-                    'payment_id' => $payment->payment_id,
-                    'amount' => $payment->amount,
-                    'status' => $payment->status,
-                    'payment_method' => $payment->payment_method,
-                    'due_date' => $payment->due_date,
-                    'payment_date' => $payment->payment_date,
-                    'proof_image_url' => $this->publicPath($payment->proof_image_url),
-                    'tenant_signature' => $payment->tenant_signature,
-                    'rejection_reason' => $payment->rejection_reason,
-                ];
+                $paymentData = $this->mapPayment($payment);
             }
+
+            $payments = $history->map(fn ($p) => $this->mapPayment($p))->all();
         }
 
         return Inertia::render('tenant/dashboard', [
             'room' => $room,
             'rent' => $rent,
             'payment' => $paymentData,
+            'payments' => $payments,
             'address' => $profile?->address,
             'announcements' => $this->announcements(),
             // Fixed authorized signature (set by the admin in Settings), shown on the receipt.
             'authorizedSignature' => SettingsController::signature(),
             'status' => $request->session()->get('status'),
         ]);
+    }
+
+    /**
+     * Shape a Payment row for the tenant dashboard.
+     */
+    private function mapPayment(Payment $payment): array
+    {
+        return [
+            'payment_id' => $payment->payment_id,
+            'amount' => $payment->amount,
+            'status' => $payment->status,
+            'payment_method' => $payment->payment_method,
+            'due_date' => $payment->due_date,
+            'payment_date' => $payment->payment_date,
+            'proof_image_url' => $this->publicPath($payment->proof_image_url),
+            'tenant_signature' => $payment->tenant_signature,
+            'rejection_reason' => $payment->rejection_reason,
+        ];
     }
 
     /**

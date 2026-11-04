@@ -6,6 +6,7 @@ import {
     Calendar,
     Check,
     CheckCircle2,
+    Clock,
     FileText,
     Pencil,
     Plus,
@@ -17,6 +18,7 @@ import {
     Smartphone,
     Trash2,
     Upload,
+    UserX,
     X,
     XCircle,
 } from 'lucide-react';
@@ -49,9 +51,21 @@ interface Payment {
     };
 }
 
+interface UnpaidTenant {
+    tenant_id: number;
+    name: string;
+    contact_number: string | null;
+    room: string | null;
+    amount: string;
+    due_date: string;
+    payment_id: number | null; // null = no bill created yet
+    has_proof: boolean;
+}
+
 interface Props {
     payments: { data: Payment[]; total: number; links: { url: string | null; label: string; active: boolean }[] };
     tenants: TenantOption[];
+    unpaid?: UnpaidTenant[] | Record<string, UnpaidTenant>;
     filters: { search?: string; status?: string; month?: string };
     currentMonth: string;
     summary: {
@@ -96,7 +110,7 @@ const daysPaidLate = (paymentDate: string | null, dueDate: string): number => {
 };
 
 type ModalState =
-    | { type: 'record' }
+    | { type: 'record'; tenantId?: string; dueDate?: string }
     | { type: 'remind'; payment: Payment }
     | { type: 'reject'; payment: Payment }
     | { type: 'verify'; payment: Payment }
@@ -106,7 +120,28 @@ type ModalState =
     | { type: 'receipt'; payment: Payment }
     | null;
 
-export default function PaymentsIndex({ payments, tenants, filters, currentMonth, summary, authorizedSignature, status }: Props) {
+// Lets the existing reminder/edit modals work for a row from the unpaid list.
+const unpaidToPayment = (u: UnpaidTenant): Payment => ({
+    payment_id: u.payment_id ?? 0,
+    tenant_id: u.tenant_id,
+    amount: u.amount,
+    late_fee: null,
+    due_date: u.due_date,
+    payment_date: null,
+    payment_method: 'Cash',
+    status: 'pending',
+    proof_image_url: null,
+    rejection_reason: null,
+    notes: null,
+    tenant_signature: null,
+    tenant: {
+        room: u.room ? { room_number: u.room } : null,
+        user: { full_name: u.name, contact_number: u.contact_number, username: '' },
+        address: null,
+    },
+});
+
+export default function PaymentsIndex({ payments, tenants, unpaid, filters, currentMonth, summary, authorizedSignature, status }: Props) {
     const [search, setSearch] = useState(filters.search ?? '');
     const [statusFilter, setStatusFilter] = useState(filters.status ?? 'all');
     const [month, setMonth] = useState(currentMonth);
@@ -125,7 +160,7 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
     useEffect(() => {
         const id = setInterval(() => {
             if (document.visibilityState === 'visible') {
-                router.reload({ only: ['payments', 'summary', 'authorizedSignature'] });
+                router.reload({ only: ['payments', 'summary', 'authorizedSignature', 'unpaid'] });
             }
         }, 10000);
         return () => clearInterval(id);
@@ -195,6 +230,14 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                 </div>
             </div>
 
+            <UnpaidTenantsCard
+                unpaid={unpaid}
+                monthLabel={monthLabel}
+                onRecord={(u) => setModal({ type: 'record', tenantId: String(u.tenant_id), dueDate: u.due_date.slice(0, 10) })}
+                onRemind={(u) => setModal({ type: 'remind', payment: unpaidToPayment(u) })}
+                onMarkPaid={(u) => setModal({ type: 'edit', payment: unpaidToPayment(u) })}
+            />
+
             <div className="flex flex-wrap items-center gap-3 mb-4">
                 <div className="relative flex-1 min-w-[220px] max-w-md">
                     <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400" />
@@ -234,152 +277,154 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
             </div>
 
             <div className="bg-white rounded-2xl border border-neutral-200 overflow-hidden">
-                <table className="w-full text-sm">
-                    <thead>
-                        <tr className="text-left text-xs text-neutral-400 uppercase tracking-wide bg-neutral-50">
-                            <th className="px-5 py-3 font-medium">Tenants</th>
-                            <th className="px-5 py-3 font-medium">Room</th>
-                            <th className="px-5 py-3 font-medium">Amount</th>
-                            <th className="px-5 py-3 font-medium">Method</th>
-                            <th className="px-5 py-3 font-medium">Due Date</th>
-                            <th className="px-5 py-3 font-medium">Status</th>
-                            <th className="px-5 py-3 font-medium">Proof</th>
-                            <th className="px-5 py-3 font-medium text-right">Actions</th>
-                        </tr>
-                    </thead>
-                    <tbody className="divide-y divide-neutral-100">
-                        {payments.data.map((p) => {
-                            const lateFee = Number(p.late_fee ?? 0);
-                            const paid = p.status === 'paid';
-                            const lateDays = paid ? 0 : daysLateUnpaid(p.due_date);
-                            const untilDue = daysUntilDue(p.due_date);
-                            return (
-                                <tr key={p.payment_id}>
-                                    <td className="px-5 py-4">
-                                        <div className="flex items-center gap-3">
-                                            <div className="w-9 h-9 rounded-full bg-rose-100 text-[#862846] flex items-center justify-center text-xs font-semibold">
-                                                {initials(p.tenant.user.full_name)}
+                <div className="overflow-x-auto">
+                    <table className="w-full text-sm">
+                        <thead>
+                            <tr className="text-left text-xs text-neutral-400 uppercase tracking-wide bg-neutral-50">
+                                <th className="px-5 py-3 font-medium">Tenants</th>
+                                <th className="px-5 py-3 font-medium">Room</th>
+                                <th className="px-5 py-3 font-medium">Amount</th>
+                                <th className="px-5 py-3 font-medium">Method</th>
+                                <th className="px-5 py-3 font-medium">Due Date</th>
+                                <th className="px-5 py-3 font-medium">Status</th>
+                                <th className="px-5 py-3 font-medium">Proof</th>
+                                <th className="px-5 py-3 font-medium text-right">Actions</th>
+                            </tr>
+                        </thead>
+                        <tbody className="divide-y divide-neutral-100">
+                            {payments.data.map((p) => {
+                                const lateFee = Number(p.late_fee ?? 0);
+                                const paid = p.status === 'paid';
+                                const lateDays = paid ? 0 : daysLateUnpaid(p.due_date);
+                                const untilDue = daysUntilDue(p.due_date);
+                                return (
+                                    <tr key={p.payment_id}>
+                                        <td className="px-5 py-4">
+                                            <div className="flex items-center gap-3">
+                                                <div className="w-9 h-9 rounded-full bg-rose-100 text-[#862846] flex items-center justify-center text-xs font-semibold">
+                                                    {initials(p.tenant.user.full_name)}
+                                                </div>
+                                                <div>
+                                                    <p className="font-medium text-neutral-900">{p.tenant.user.full_name}</p>
+                                                    <p className="text-xs text-neutral-400">{p.tenant.user.contact_number ?? '—'}</p>
+                                                </div>
                                             </div>
-                                            <div>
-                                                <p className="font-medium text-neutral-900">{p.tenant.user.full_name}</p>
-                                                <p className="text-xs text-neutral-400">{p.tenant.user.contact_number ?? '—'}</p>
-                                            </div>
-                                        </div>
-                                    </td>
-                                    <td className="px-5 py-4 text-neutral-600">{p.tenant.room?.room_number ?? '—'}</td>
-                                    <td className="px-5 py-4 text-neutral-900 font-medium">
-                                        {money(Number(p.amount))}
-                                        {lateFee > 0 && (
-                                            <p className="text-[10px] font-normal text-amber-600">incl. {money(lateFee)} late fee</p>
-                                        )}
-                                    </td>
-                                    <td className="px-5 py-4">
-                                        <span className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700">
-                                            {p.payment_method}
-                                        </span>
-                                    </td>
-                                    <td className="px-5 py-4 text-neutral-600">{fmtDate(p.due_date)}</td>
-                                    <td className="px-5 py-4">
-                                        <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[paid ? 'paid' : 'pending']}`}>
-                                            ● {paid ? 'paid' : 'pending'}
-                                        </span>
-                                        {paid ? (
-                                            (() => {
-                                                const late = daysPaidLate(p.payment_date, p.due_date);
-                                                return late > 0 ? (
-                                                    <p className="mt-1 text-[10px] font-medium text-amber-600">
-                                                        Paid late · {late} day{late > 1 ? 's' : ''}
-                                                    </p>
-                                                ) : (
-                                                    <p className="mt-1 text-[10px] text-emerald-600">Paid on time</p>
-                                                );
-                                            })()
-                                        ) : lateDays > 0 ? (
-                                            <p className="mt-1 text-[10px] font-medium text-rose-600">
-                                                {lateDays} day{lateDays > 1 ? 's' : ''} late
-                                            </p>
-                                        ) : (
-                                            <p className="mt-1 text-[10px] text-neutral-400">
-                                                {untilDue === 0 ? 'Due today' : `Due in ${untilDue} day${untilDue > 1 ? 's' : ''}`}
-                                            </p>
-                                        )}
-                                    </td>
-                                    <td className="px-5 py-4">
-                                        {p.status === 'paid' ? (
-                                            <button
-                                                onClick={() => setModal({ type: 'receipt', payment: p })}
-                                                className="flex items-center gap-1.5 text-xs font-medium text-[#862846] hover:underline"
-                                            >
-                                                <Receipt className="w-3.5 h-3.5" /> View Receipt
-                                            </button>
-                                        ) : p.proof_image_url ? (
-                                            <button
-                                                onClick={() => setModal({ type: 'proof', payment: p })}
-                                                className="flex items-center gap-1.5 text-xs text-neutral-600 hover:text-[#862846]"
-                                            >
-                                                <FileText className="w-3.5 h-3.5" /> Review Proof
-                                            </button>
-                                        ) : (
-                                            <span className="text-xs text-neutral-400">No receipt submitted</span>
-                                        )}
-                                    </td>
-                                    <td className="px-5 py-4">
-                                        <div className="flex items-center justify-end gap-1.5">
-                                            {!paid && p.status === 'pending' && p.proof_image_url && (
-                                                <>
-                                                    <button
-                                                        title="Verify payment"
-                                                        onClick={() => setModal({ type: 'verify', payment: p })}
-                                                        className="p-1.5 rounded-md hover:bg-emerald-50 text-emerald-600"
-                                                    >
-                                                        <Check className="w-4 h-4" />
-                                                    </button>
-                                                    <button
-                                                        title="Reject payment"
-                                                        onClick={() => setModal({ type: 'reject', payment: p })}
-                                                        className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
-                                                    >
-                                                        <XCircle className="w-4 h-4" />
-                                                    </button>
-                                                </>
+                                        </td>
+                                        <td className="px-5 py-4 text-neutral-600">{p.tenant.room?.room_number ?? '—'}</td>
+                                        <td className="px-5 py-4 text-neutral-900 font-medium">
+                                            {money(Number(p.amount))}
+                                            {lateFee > 0 && (
+                                                <p className="text-[10px] font-normal text-amber-600">incl. {money(lateFee)} late fee</p>
                                             )}
-                                            {!paid && lateDays > 0 && (
+                                        </td>
+                                        <td className="px-5 py-4">
+                                            <span className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700">
+                                                {p.payment_method}
+                                            </span>
+                                        </td>
+                                        <td className="px-5 py-4 text-neutral-600">{fmtDate(p.due_date)}</td>
+                                        <td className="px-5 py-4">
+                                            <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[paid ? 'paid' : 'pending']}`}>
+                                                ● {paid ? 'paid' : 'pending'}
+                                            </span>
+                                            {paid ? (
+                                                (() => {
+                                                    const late = daysPaidLate(p.payment_date, p.due_date);
+                                                    return late > 0 ? (
+                                                        <p className="mt-1 text-[10px] font-medium text-amber-600">
+                                                            Paid late · {late} day{late > 1 ? 's' : ''}
+                                                        </p>
+                                                    ) : (
+                                                        <p className="mt-1 text-[10px] text-emerald-600">Paid on time</p>
+                                                    );
+                                                })()
+                                            ) : lateDays > 0 ? (
+                                                <p className="mt-1 text-[10px] font-medium text-rose-600">
+                                                    {lateDays} day{lateDays > 1 ? 's' : ''} late
+                                                </p>
+                                            ) : (
+                                                <p className="mt-1 text-[10px] text-neutral-400">
+                                                    {untilDue === 0 ? 'Due today' : `Due in ${untilDue} day${untilDue > 1 ? 's' : ''}`}
+                                                </p>
+                                            )}
+                                        </td>
+                                        <td className="px-5 py-4">
+                                            {p.status === 'paid' ? (
                                                 <button
-                                                    title="Send reminder"
-                                                    onClick={() => setModal({ type: 'remind', payment: p })}
-                                                    className="p-1.5 rounded-md hover:bg-amber-50 text-amber-600"
+                                                    onClick={() => setModal({ type: 'receipt', payment: p })}
+                                                    className="flex items-center gap-1.5 text-xs font-medium text-[#862846] hover:underline"
                                                 >
-                                                    <Send className="w-4 h-4" />
+                                                    <Receipt className="w-3.5 h-3.5" /> View Receipt
                                                 </button>
+                                            ) : p.proof_image_url ? (
+                                                <button
+                                                    onClick={() => setModal({ type: 'proof', payment: p })}
+                                                    className="flex items-center gap-1.5 text-xs text-neutral-600 hover:text-[#862846]"
+                                                >
+                                                    <FileText className="w-3.5 h-3.5" /> Review Proof
+                                                </button>
+                                            ) : (
+                                                <span className="text-xs text-neutral-400">No receipt submitted</span>
                                             )}
-                                            <button
-                                                title="Edit"
-                                                onClick={() => setModal({ type: 'edit', payment: p })}
-                                                className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
-                                            >
-                                                <Pencil className="w-4 h-4" />
-                                            </button>
-                                            <button
-                                                title="Delete"
-                                                onClick={() => setModal({ type: 'delete', payment: p })}
-                                                className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
-                                            >
-                                                <Trash2 className="w-4 h-4" />
-                                            </button>
-                                        </div>
+                                        </td>
+                                        <td className="px-5 py-4">
+                                            <div className="flex items-center justify-end gap-1.5">
+                                                {!paid && p.status === 'pending' && p.proof_image_url && (
+                                                    <>
+                                                        <button
+                                                            title="Verify payment"
+                                                            onClick={() => setModal({ type: 'verify', payment: p })}
+                                                            className="p-1.5 rounded-md hover:bg-emerald-50 text-emerald-600"
+                                                        >
+                                                            <Check className="w-4 h-4" />
+                                                        </button>
+                                                        <button
+                                                            title="Reject payment"
+                                                            onClick={() => setModal({ type: 'reject', payment: p })}
+                                                            className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
+                                                        >
+                                                            <XCircle className="w-4 h-4" />
+                                                        </button>
+                                                    </>
+                                                )}
+                                                {!paid && lateDays > 0 && (
+                                                    <button
+                                                        title="Send reminder"
+                                                        onClick={() => setModal({ type: 'remind', payment: p })}
+                                                        className="p-1.5 rounded-md hover:bg-amber-50 text-amber-600"
+                                                    >
+                                                        <Send className="w-4 h-4" />
+                                                    </button>
+                                                )}
+                                                <button
+                                                    title="Edit"
+                                                    onClick={() => setModal({ type: 'edit', payment: p })}
+                                                    className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
+                                                >
+                                                    <Pencil className="w-4 h-4" />
+                                                </button>
+                                                <button
+                                                    title="Delete"
+                                                    onClick={() => setModal({ type: 'delete', payment: p })}
+                                                    className="p-1.5 rounded-md hover:bg-rose-50 text-rose-500"
+                                                >
+                                                    <Trash2 className="w-4 h-4" />
+                                                </button>
+                                            </div>
+                                        </td>
+                                    </tr>
+                                );
+                            })}
+                            {payments.data.length === 0 && (
+                                <tr>
+                                    <td colSpan={8} className="px-5 py-10 text-center text-neutral-400">
+                                        No payment records for this period.
                                     </td>
                                 </tr>
-                            );
-                        })}
-                        {payments.data.length === 0 && (
-                            <tr>
-                                <td colSpan={8} className="px-5 py-10 text-center text-neutral-400">
-                                    No payment records for this period.
-                                </td>
-                            </tr>
-                        )}
-                    </tbody>
-                </table>
+                            )}
+                        </tbody>
+                    </table>
+                </div>
 
                 <div className="p-4 flex items-center justify-between border-t border-neutral-100">
                     <p className="text-xs text-neutral-400">
@@ -401,7 +446,15 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                 </div>
             </div>
 
-            {modal?.type === 'record' && <PaymentFormModal mode="record" tenants={tenants} onClose={() => setModal(null)} />}
+            {modal?.type === 'record' && (
+                <PaymentFormModal
+                    mode="record"
+                    tenants={tenants}
+                    presetTenantId={modal.tenantId}
+                    presetDueDate={modal.dueDate}
+                    onClose={() => setModal(null)}
+                />
+            )}
             {modal?.type === 'edit' && <PaymentFormModal mode="edit" payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'remind' && <ReminderModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'reject' && <RejectModal payment={modal.payment} onClose={() => setModal(null)} />}
@@ -422,6 +475,138 @@ export default function PaymentsIndex({ payments, tenants, filters, currentMonth
                 />
             )}
         </AdminLayout>
+    );
+}
+
+/* =====================================================================
+   Unpaid Tenants — everyone who has not paid for the selected month
+   (either no bill yet, or a bill that is still pending / overdue).
+   ===================================================================== */
+
+function UnpaidTenantsCard({
+    unpaid: unpaidProp,
+    monthLabel,
+    onRecord,
+    onRemind,
+    onMarkPaid,
+}: {
+    unpaid: UnpaidTenant[] | Record<string, UnpaidTenant> | undefined;
+    monthLabel: string;
+    onRecord: (u: UnpaidTenant) => void;
+    onRemind: (u: UnpaidTenant) => void;
+    onMarkPaid: (u: UnpaidTenant) => void;
+}) {
+    const [showAll, setShowAll] = useState(false);
+    // Laravel sends an object (not an array) when a collection keeps its keys after filter(); handle both.
+    const unpaid: UnpaidTenant[] = Array.isArray(unpaidProp) ? unpaidProp : Object.values(unpaidProp ?? {});
+    const sorted = [...unpaid].sort((a, b) => toDay(a.due_date) - toDay(b.due_date));
+    const rows = showAll ? sorted : sorted.slice(0, 6);
+    const total = unpaid.reduce((sum, u) => sum + Number(u.amount), 0);
+
+    return (
+        <div className="mb-6 overflow-hidden rounded-2xl border border-neutral-200 bg-white">
+            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-neutral-100 px-5 py-4">
+                <div className="flex items-center gap-2">
+                    <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-rose-50 text-rose-600">
+                        <UserX className="h-4 w-4" />
+                    </div>
+                    <div>
+                        <h2 className="text-sm font-semibold text-neutral-900">Unpaid Tenants</h2>
+                        <p className="text-xs text-neutral-400">{monthLabel}</p>
+                    </div>
+                </div>
+                {unpaid.length > 0 && (
+                    <div className="flex items-center gap-2">
+                        <span className="rounded-full bg-rose-50 px-2.5 py-1 text-xs text-rose-600">
+                            {unpaid.length} tenant{unpaid.length > 1 ? 's' : ''} · {money(total)} outstanding
+                        </span>
+                        {unpaid.length > 6 && (
+                            <button onClick={() => setShowAll(!showAll)} className="text-xs font-medium text-[#862846] hover:underline">
+                                {showAll ? 'Show less' : 'View all'}
+                            </button>
+                        )}
+                    </div>
+                )}
+            </div>
+
+            {unpaidProp === undefined ? (
+                <p className="flex items-center justify-center gap-1.5 px-5 py-8 text-center text-sm text-amber-600">
+                    <AlertTriangle className="h-4 w-4 shrink-0" /> The server did not send the unpaid list. Add the `unpaid` prop to the payments controller.
+                </p>
+            ) : unpaid.length === 0 ? (
+                <p className="flex items-center justify-center gap-1.5 px-5 py-8 text-sm text-emerald-600">
+                    <CheckCircle2 className="h-4 w-4" /> Everyone has paid for {monthLabel}.
+                </p>
+            ) : (
+                <ul className="divide-y divide-neutral-100">
+                    {rows.map((u) => {
+                        const late = daysLateUnpaid(u.due_date);
+                        const until = daysUntilDue(u.due_date);
+                        return (
+                            <li key={u.tenant_id} className="flex flex-wrap items-center gap-x-4 gap-y-2 px-5 py-3.5">
+                                <div className="flex min-w-[180px] flex-1 items-center gap-3">
+                                    <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-rose-100 text-xs font-semibold text-[#862846]">
+                                        {initials(u.name)}
+                                    </div>
+                                    <div className="min-w-0">
+                                        <p className="truncate text-sm font-medium text-neutral-900">{u.name}</p>
+                                        <p className="text-xs text-neutral-400">
+                                            Room {u.room ?? '—'} · {u.contact_number ?? '—'}
+                                        </p>
+                                    </div>
+                                </div>
+
+                                <div className="w-28 text-sm">
+                                    <p className="font-medium text-neutral-900">{money(Number(u.amount))}</p>
+                                    <p className="text-xs text-neutral-400">Due {fmtDate(u.due_date)}</p>
+                                </div>
+
+                                <div className="w-36 text-xs">
+                                    {late > 0 ? (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 font-medium text-rose-600">
+                                            <AlertTriangle className="h-3 w-3" /> {late} day{late > 1 ? 's' : ''} late
+                                        </span>
+                                    ) : (
+                                        <span className="inline-flex items-center gap-1 rounded-full bg-amber-50 px-2 py-0.5 text-amber-600">
+                                            <Clock className="h-3 w-3" /> {until === 0 ? 'Due today' : `Due in ${until} day${until > 1 ? 's' : ''}`}
+                                        </span>
+                                    )}
+                                    <p className="mt-1 text-[10px] text-neutral-400">
+                                        {u.payment_id === null ? 'No bill yet' : u.has_proof ? 'Proof submitted' : 'No proof yet'}
+                                    </p>
+                                </div>
+
+                                <div className="ml-auto flex items-center gap-2">
+                                    {u.payment_id !== null && late > 0 && (
+                                        <button
+                                            onClick={() => onRemind(u)}
+                                            className="flex items-center gap-1 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-700 hover:bg-amber-100"
+                                        >
+                                            <Send className="h-3.5 w-3.5" /> Remind
+                                        </button>
+                                    )}
+                                    {u.payment_id !== null ? (
+                                        <button
+                                            onClick={() => onMarkPaid(u)}
+                                            className="flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                                        >
+                                            <Check className="h-3.5 w-3.5" /> Mark paid
+                                        </button>
+                                    ) : (
+                                        <button
+                                            onClick={() => onRecord(u)}
+                                            className="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-[#862846] hover:bg-rose-100"
+                                        >
+                                            <Plus className="h-3.5 w-3.5" /> Record payment
+                                        </button>
+                                    )}
+                                </div>
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
     );
 }
 
@@ -519,11 +704,15 @@ function PaymentFormModal({
     mode,
     tenants = [],
     payment,
+    presetTenantId,
+    presetDueDate,
     onClose,
 }: {
     mode: 'record' | 'edit';
     tenants?: TenantOption[];
     payment?: Payment;
+    presetTenantId?: string;
+    presetDueDate?: string;
     onClose: () => void;
 }) {
     const isEdit = mode === 'edit' && !!payment;
@@ -531,11 +720,11 @@ function PaymentFormModal({
     const firstOfMonth = today.slice(0, 8) + '01';
 
     const form = useForm({
-        tenant_id: '',
-        address: '',
+        tenant_id: presetTenantId ?? '',
+        address: tenants.find((t) => String(t.tenant_id) === presetTenantId)?.address ?? '',
         amount: payment?.amount ?? '',
         payment_date: payment?.payment_date?.slice(0, 10) ?? today,
-        due_date: payment?.due_date?.slice(0, 10) ?? firstOfMonth,
+        due_date: payment?.due_date?.slice(0, 10) ?? presetDueDate ?? firstOfMonth,
         payment_method: payment?.payment_method ?? 'Cash',
         late_fee: '',
         receipt: null as File | null,
@@ -1239,15 +1428,26 @@ function ReceiptModal({ payment, signature, onClose }: { payment: Payment; signa
                         </div>
                         <div className="flex gap-2">
                             <span className="text-neutral-600 shrink-0">in partial/full payment of</span>
-                            <span className={`${line} flex-1`}>
-                                Rent of {forMonth}
-                                {lateFee > 0 ? ` + late fee ${money(lateFee)}` : ''} ({payment.payment_method})
+                            <span className={`${line} flex-1`}>Rent of {forMonth}</span>
+                        </div>
+                        {/* Second line under "in partial/full payment of", like the paper receipt */}
+                        <div className="flex gap-2">
+                            <span className={`${line} min-h-6 flex-1`}>
+                                {payment.payment_method}
+                                {lateFee > 0 ? ` · incl. late fee ${money(lateFee)}` : ''}
                             </span>
                         </div>
                         <div className="flex gap-2 items-center">
                             <span className="text-neutral-600 shrink-0">₱</span>
                             <span className={`${line} flex-1 text-base font-semibold`}>{amount}</span>
                         </div>
+                    </div>
+
+                    {/* Printer / BIR authority footer, as printed at the bottom of the paper receipt */}
+                    <div className="mt-4 border-t border-dotted border-neutral-400 pt-1.5 text-[9px] leading-tight text-neutral-500">
+                        <p>ORAZA PRINTING PRESS, Urdaneta City</p>
+                        <p>BIR Auth. No. OCN 4AU0000701327 9-01-10</p>
+                        <p>25 Bkts. (50x2) SN: 0001-1250</p>
                     </div>
 
                     {/* Signatures: tenant (left) and fixed authorized signature (right) */}
