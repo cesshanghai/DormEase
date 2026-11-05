@@ -36,6 +36,7 @@ class DashboardController extends Controller
         }
 
         if ($profile) {
+            /** @var \Illuminate\Database\Eloquent\Collection<int, Payment> $history */
             $history = Payment::where('tenant_id', $profile->tenant_id)
                 ->orderByDesc('due_date')
                 ->orderByDesc('payment_id')
@@ -57,7 +58,7 @@ class DashboardController extends Controller
                 $paymentData = $this->mapPayment($payment);
             }
 
-            $payments = $history->map(fn ($p) => $this->mapPayment($p))->all();
+            $payments = $history->map(fn (Payment $p) => $this->mapPayment($p))->all(); // FIXED
         }
 
         return Inertia::render('tenant/dashboard', [
