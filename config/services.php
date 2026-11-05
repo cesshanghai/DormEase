@@ -40,6 +40,8 @@ return [
         'key' => env('AI_API_KEY'),
         'url' => env('AI_API_URL'),
         'model' => env('AI_MODEL'),
+        'front_desk_phone' => env('FRONT_DESK_PHONE'),
+        'front_desk_hours' => env('FRONT_DESK_HOURS', '24/7'),
     ],
 
 ];

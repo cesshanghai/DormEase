@@ -1,3 +1,4 @@
+import FrontDeskChat from '@/components/front-desk-chat';
 import InputError from '@/components/input-error';
 import { type FormDataConvertible } from '@inertiajs/core';
 import { Head, useForm } from '@inertiajs/react';
@@ -30,6 +31,7 @@ interface Props {
 
 export default function Login({ status, room, redirecting }: Props) {
     const [showPassword, setShowPassword] = useState(false);
+    const [chatOpen, setChatOpen] = useState(false);
 
     const { data, setData, post, processing, errors, reset } = useForm<LoginForm>({
         username: '',
@@ -220,7 +222,13 @@ export default function Login({ status, room, redirecting }: Props) {
                                     <span className="text-[12px] text-gray-500">Remember me</span>
                                 </label>
 
-                                <span className="text-[12px] text-[#9d234d] font-medium">Need help?</span>
+                                <button
+                                    type="button"
+                                    onClick={() => setChatOpen(true)}
+                                    className="text-[12px] text-[#9d234d] font-medium hover:underline"
+                                >
+                                    Need help?
+                                </button>
                             </div>
 
                             {/* LOGIN BUTTON */}
@@ -253,11 +261,20 @@ export default function Login({ status, room, redirecting }: Props) {
                                 <span className="text-[12px]">Having trouble signing in?</span>
                             </div>
 
-                            <p className="mt-2 text-[12px] font-medium text-[#9d234d]">Contact Front Desk</p>
+                            <button
+                                type="button"
+                                onClick={() => setChatOpen(true)}
+                                className="mt-2 text-[12px] font-medium text-[#9d234d] hover:underline"
+                            >
+                                Contact Front Desk
+                            </button>
                         </div>
                     </div>
                 </div>
             </div>
+
+            {/* ================= FRONT DESK AI CHAT ================= */}
+            <FrontDeskChat open={chatOpen} onClose={() => setChatOpen(false)} />
         </div>
     );
 }

@@ -5,7 +5,6 @@ import {
     Building2,
     Eye,
     EyeOff,
-    HelpCircle,
     Info,
     Lock,
     LoaderCircle,
@@ -47,14 +46,14 @@ export default function AdminLogin({ status }: AdminLoginProps) {
     };
 
     return (
-        <div className="min-h-screen bg-[#3a0f1f] flex items-center justify-center p-6">
-            <Head title="Login" />
+        <div className="min-h-screen bg-[#3a0f1f] flex items-center justify-center p-3 sm:p-6">
+            <Head title="Admin Login" />
 
-            <div className="w-full max-w-4xl grid grid-cols-1 md:grid-cols-2 rounded-2xl overflow-hidden shadow-2xl">
+            <div className="w-full max-w-md md:max-w-4xl grid grid-cols-1 md:grid-cols-2 rounded-2xl overflow-hidden shadow-2xl">
 
                 {/* LEFT PANEL */}
                 <div
-                    className="relative flex flex-col justify-between p-10 text-white"
+                    className="relative flex flex-col justify-between gap-8 p-5 sm:p-8 md:p-10 text-white"
                     style={{
                         background:
                             'linear-gradient(160deg, #7a1233 0%, #5c1327 55%, #3a0f1f 100%)',
@@ -62,9 +61,9 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                 >
                     <div>
                         {/* LOGO + STATUS */}
-                        <div className="flex items-center justify-between mb-8">
+                        <div className="flex items-center justify-between gap-2 md:mb-8">
                             <div className="flex items-center gap-2">
-                                <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center">
+                                <div className="w-8 h-8 rounded-lg bg-white/15 flex items-center justify-center shrink-0">
                                     <Building2 className="w-4 h-4 text-white" />
                                 </div>
 
@@ -73,45 +72,44 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                                 </span>
                             </div>
 
-                            <span className="text-[11px] px-3 py-1 rounded-full bg-white/15 text-white flex items-center gap-1.5">
+                            <span className="text-[11px] px-3 py-1 rounded-full bg-white/15 text-white flex items-center gap-1.5 whitespace-nowrap">
                                 <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                                 Portal Active
                             </span>
                         </div>
 
-                        {/* DESCRIPTION */}
-                        <p className="flex items-center gap-1.5 text-xs text-white/60 mb-4">
+                        {/* DESCRIPTION (tablet and up) */}
+                        <p className="hidden md:flex items-center gap-1.5 text-xs text-white/60 mb-4">
                             <MapPin className="w-3.5 h-3.5" />
                             All-Female Boarding Portal
                         </p>
 
-                        <h1 className="text-3xl font-bold leading-snug">
+                        <h1 className="hidden md:block text-2xl lg:text-3xl font-bold leading-snug">
                             A simpler, smarter way
                             <br />
                             to run a dormitory.
                         </h1>
                     </div>
 
-                    {/* SECURITY BOX */}
-                    <div className="rounded-xl bg-black/25 border border-white/10 p-4 text-sm">
+                    {/* SECURITY BOX (tablet and up) */}
+                    <div className="hidden md:block rounded-xl bg-black/25 border border-white/10 p-4 text-sm">
                         <p className="flex items-center gap-1.5 font-medium mb-1 text-white">
                             <Lock className="w-3.5 h-3.5" />
                             Secure Closed Network
                         </p>
 
                         <p className="text-white/60 leading-relaxed text-xs">
-                            Tenant accounts are provisioned exclusively by
-                            Dorm Administration upon formal check-in. Public
-                            registration is locked.
+                            Admin accounts are created and managed by the
+                            system owner. Public registration is locked.
                         </p>
                     </div>
                 </div>
 
                 {/* RIGHT PANEL */}
-                <div className="bg-white p-10 flex flex-col justify-center">
+                <div className="bg-white p-5 sm:p-8 md:p-10 flex flex-col justify-center">
 
                     {/* PORTAL STATUS */}
-                    <div className="flex items-center justify-between mb-6 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 mb-5 sm:mb-6 text-xs">
                         <span className="flex items-center gap-1.5 text-neutral-500">
                             <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
                             Portal Operational
@@ -124,12 +122,12 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                     </div>
 
                     {/* HEADING */}
-                    <h2 className="text-2xl font-bold text-neutral-900 mb-1">
+                    <h2 className="text-xl sm:text-2xl font-bold text-neutral-900 mb-1">
                         Sign In
                     </h2>
 
-                    <p className="text-sm text-neutral-500 mb-6">
-                        Enter your verified credentials to access your
+                    <p className="text-sm text-neutral-500 mb-5 sm:mb-6">
+                        Enter your administrator credentials to manage the
                         dormitory portal
                     </p>
 
@@ -149,7 +147,7 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                                 htmlFor="username"
                                 className="block text-sm font-medium text-neutral-800 mb-1.5"
                             >
-                                Username or Mobile Number
+                                Username or Email
                             </label>
 
                             <div className="relative">
@@ -166,7 +164,7 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                                         setData('username', e.target.value)
                                     }
                                     placeholder="admin@dormease.ph"
-                                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#8a1c3b] focus:border-transparent"
+                                    className="w-full pl-9 pr-3 py-2.5 rounded-lg border border-neutral-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#8a1c3b] focus:border-transparent"
                                 />
                             </div>
 
@@ -175,7 +173,7 @@ export default function AdminLogin({ status }: AdminLoginProps) {
 
                         {/* PASSWORD */}
                         <div>
-                            <div className="flex items-center justify-between mb-1.5">
+                            <div className="flex items-center justify-between gap-2 mb-1.5">
                                 <label
                                     htmlFor="password"
                                     className="block text-sm font-medium text-neutral-800"
@@ -211,7 +209,7 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                                         setData('password', e.target.value)
                                     }
                                     placeholder="••••••••••••"
-                                    className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-neutral-300 text-sm focus:outline-none focus:ring-2 focus:ring-[#8a1c3b] focus:border-transparent"
+                                    className="w-full pl-9 pr-10 py-2.5 rounded-lg border border-neutral-300 text-base sm:text-sm focus:outline-none focus:ring-2 focus:ring-[#8a1c3b] focus:border-transparent"
                                 />
 
                                 {/* EYE TOGGLE */}
@@ -241,7 +239,7 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                         </div>
 
                         {/* REMEMBER ME */}
-                        <div className="flex items-center justify-between text-sm">
+                        <div className="flex flex-col items-start gap-1.5 sm:flex-row sm:items-center sm:justify-between text-sm">
                             <label className="flex items-center gap-2 text-neutral-600 text-sm">
                                 <input
                                     type="checkbox"
@@ -284,42 +282,18 @@ export default function AdminLogin({ status }: AdminLoginProps) {
                         </button>
                     </form>
 
-                    {/* HELP BOX */}
-                    <div className="mt-5 flex items-center justify-between rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-xs">
-                        <div className="flex items-center gap-2 text-neutral-600">
-                            <HelpCircle className="w-3.5 h-3.5 text-rose-500" />
-
-                            <div>
-                                <p className="font-medium text-neutral-700">
-                                    Need Help Signing In?
-                                </p>
-
-                                <p className="text-neutral-400">
-                                    Front desk support active 24/7
-                                </p>
-                            </div>
-                        </div>
-
-                        <a
-                            href="#"
-                            className="text-rose-500 font-medium hover:text-rose-600"
-                        >
-                            Contact Desk
-                        </a>
-                    </div>
-
                     {/* INFORMATION BOX */}
-                    <div className="mt-3 flex gap-2 rounded-lg bg-rose-50 border border-rose-100 p-3 text-xs text-neutral-600 leading-relaxed">
+                    <div className="mt-5 flex gap-2 rounded-lg bg-rose-50 border border-rose-100 p-3 text-xs text-neutral-600 leading-relaxed">
                         <Info className="w-3.5 h-3.5 text-rose-500 shrink-0 mt-0.5" />
 
                         <p>
                             <span className="font-medium text-rose-700">
-                                First time logging in as a tenant?{' '}
+                                Administrator access only.{' '}
                             </span>
 
-                            Boarders receive temporary credentials via SMS
-                            from the dorm manager. Self-registration is
-                            disabled for safety.
+                            This portal is restricted to authorized dorm
+                            staff. If you can't sign in, contact the system
+                            owner to reset your credentials.
                         </p>
                     </div>
                 </div>

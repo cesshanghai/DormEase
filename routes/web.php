@@ -12,6 +12,7 @@ use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Admin\StaffController;
 use App\Http\Controllers\Admin\TenantController;
 use App\Http\Controllers\Auth\AdminPasswordResetController;
+use App\Http\Controllers\FrontDeskChatController; // NEW
 use App\Http\Controllers\RoomPortalController;
 use App\Http\Controllers\Staff\TaskController as StaffTaskController;
 use App\Http\Controllers\Tenant\DashboardController as TenantDashboardController;
@@ -41,6 +42,11 @@ Route::prefix('portal/room')->name('portal.room.')->group(function () {
 // Public announcements page
 Route::get('/portal/announcements', [RoomPortalController::class, 'announcements'])
     ->name('portal.announcements');
+
+// Public front desk AI chat (used on the login pages) // NEW
+Route::post('/front-desk/chat', FrontDeskChatController::class) // NEW
+    ->middleware('throttle:10,1') // NEW
+    ->name('front-desk.chat'); // NEW
 
 // Admin (staff now have their own portal, see "Staff portal" below)
 Route::middleware(['auth', 'role:admin'])
