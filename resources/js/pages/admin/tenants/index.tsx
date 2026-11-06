@@ -137,7 +137,7 @@ const suggestUsername = (name: string) =>
 
 /**
  * Reads the separate emergency contact fields. Older tenants only have the
- * single text "Gloria Cruz (Aunt) - 09175550193", so we split that for them.
+ * single text "Gloria Cruz (Aunt) - 09**********", so we split that for them.
  */
 const parseEmergency = (t: Tenant | null) => {
     if (!t) return { name: '', relationship: '', number: '' };
@@ -790,7 +790,7 @@ function TenantModal({
                             <input
                                 value={data.contact_number}
                                 onChange={(e) => setData('contact_number', e.target.value)}
-                                placeholder="09171234567"
+                                placeholder="09*********"
                                 inputMode="tel"
                                 className={input}
                             />
@@ -880,7 +880,7 @@ function TenantModal({
                             <input
                                 value={data.emergency_contact_number}
                                 onChange={(e) => setData('emergency_contact_number', e.target.value)}
-                                placeholder="09175550193"
+                                placeholder="09**********"
                                 inputMode="tel"
                                 className={input}
                             />
