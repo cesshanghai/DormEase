@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Admin;
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
 use App\Models\TenantProfile;
+use App\Support\Billing;
 use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
@@ -105,6 +106,10 @@ class PaymentController extends Controller
      * Tenants who have not paid for the selected month: either no bill exists yet,
      * or their bill is still pending / overdue / rejected.
      *
+     * For tenants with no bill yet, the move-in date decides:
+     *  - moved in after the 1st of the month -> not listed (their first bill is next month)
+     *  - moved in earlier                    -> full rent, due on the 1st
+     *
      * The list is always returned as a plain array (->values()->all()) so Inertia
      * sends JSON [] and not an object.
      */
@@ -116,7 +121,7 @@ class PaymentController extends Controller
             ->get()
             ->groupBy('tenant_id');
 
-        // The most recent amount each tenant was billed, used when no bill exists yet.
+        // The most recent amount each tenant was billed (fallback when no monthlyRent() exists).
         $lastAmount = Payment::select('tenant_id', 'amount')
             ->orderByDesc('due_date')
             ->orderByDesc('payment_id')
@@ -127,7 +132,7 @@ class PaymentController extends Controller
         return TenantProfile::with(['user:user_id,full_name,contact_number', 'room:room_id,room_number'])
             ->whereIn('status', ['active', 'pending'])
             ->get()
-            ->map(function ($t) use ($billsByTenant, $lastAmount, $start) {
+            ->map(function ($t) use ($billsByTenant, $lastAmount, $start, $end) {
                 $bills = $billsByTenant->get($t->tenant_id, collect());
 
                 // Already paid for this month, so not on the unpaid list.
@@ -137,13 +142,34 @@ class PaymentController extends Controller
 
                 $bill = $bills->first(); // newest unpaid bill, or null when no bill exists
 
+                // Move-in date; if it was left blank, use the day the account was created.
+                $moveIn = $t->move_in_date ?? $t->created_at;
+
+                // No bill yet and the tenant moved in after the 1st of this month:
+                // they pay starting next month, so nothing is due yet.
+                if (! $bill && ! Billing::isBillable($moveIn, $start)) {
+                    return null;
+                }
+
+                if ($bill) {
+                    $amount = (string) $bill->amount;
+                    $dueDate = Carbon::parse($bill->due_date)->toDateString();
+                } else {
+                    $rent = (method_exists($t, 'monthlyRent') && $t->monthlyRent() > 0)
+                        ? (float) $t->monthlyRent()
+                        : (float) $lastAmount->get($t->tenant_id, 0);
+
+                    $amount = (string) round($rent, 2);
+                    $dueDate = $start->toDateString();
+                }
+
                 return [
                     'tenant_id' => $t->tenant_id,
                     'name' => $t->user?->full_name ?? 'Unknown',
                     'contact_number' => $t->user?->contact_number,
                     'room' => $t->room?->room_number,
-                    'amount' => (string) ($bill?->amount ?? $lastAmount->get($t->tenant_id, 0)),
-                    'due_date' => $bill ? Carbon::parse($bill->due_date)->toDateString() : $start->toDateString(),
+                    'amount' => $amount,
+                    'due_date' => $dueDate,
                     'payment_id' => $bill?->payment_id,
                     'has_proof' => (bool) ($bill?->proof_image_url),
                 ];

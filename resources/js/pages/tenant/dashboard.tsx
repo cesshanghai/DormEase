@@ -304,6 +304,8 @@ export default function Dashboard({
     const [showAll, setShowAll] = useState(false);
     const [showAllHistory, setShowAllHistory] = useState(false);
     const [activeId, setActiveId] = useState<number | null>(null);
+    // true = "Pay Balance" (a new extra payment), false = normal proof upload for the current bill.
+    const [extra, setExtra] = useState(false);
 
     // The payment the open modal is about: a history row if one was picked, else the latest.
     const active = payments.find((p) => p.payment_id === activeId) ?? payment;
@@ -313,8 +315,9 @@ export default function Dashboard({
         setModal(m);
     };
 
-    const openUpload = () => {
+    const openUpload = (isExtra = false) => {
         setActiveId(null);
+        setExtra(isExtra);
         setModal('upload');
     };
 
@@ -510,7 +513,7 @@ export default function Dashboard({
 
                             {canUpload && (
                                 <button
-                                    onClick={openUpload}
+                                    onClick={() => openUpload()}
                                     className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 py-2 text-xs font-medium text-[#862846] hover:bg-rose-100"
                                 >
                                     <Upload className="h-3.5 w-3.5" /> Upload Proof
@@ -525,12 +528,20 @@ export default function Dashboard({
                                 </button>
                             )}
                             {rentKey === 'paid' && (
-                                <button
-                                    onClick={() => openFor(payment, 'receipt')}
-                                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
-                                >
-                                    <Receipt className="h-3.5 w-3.5" /> View Receipt
-                                </button>
+                                <>
+                                    <button
+                                        onClick={() => openFor(payment, 'receipt')}
+                                        className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 py-2 text-xs font-medium text-emerald-700 hover:bg-emerald-100"
+                                    >
+                                        <Receipt className="h-3.5 w-3.5" /> View Receipt
+                                    </button>
+                                    <button
+                                        onClick={() => openUpload(true)}
+                                        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 py-2 text-xs font-medium text-[#862846] hover:bg-rose-100"
+                                    >
+                                        <Upload className="h-3.5 w-3.5" /> Pay Balance
+                                    </button>
+                                </>
                             )}
                         </section>
                     </div>
@@ -604,109 +615,109 @@ export default function Dashboard({
 
                 {/* Announcements */}
                 <aside className="mt-6 space-y-4 lg:col-span-2 lg:mt-0 lg:self-start">
-                <section
-                    id="announcements"
-                    className="scroll-mt-20 lg:rounded-2xl lg:border lg:border-neutral-200 lg:bg-white lg:p-5"
-                >
-                    <div className="flex items-center justify-between">
-                        <h2 className="flex items-center gap-1.5 text-base font-semibold text-neutral-900">
-                            Announcements <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
-                        </h2>
-                        {announcements.length > 3 && (
-                            <button onClick={() => setShowAll(!showAll)} className="flex items-center text-xs font-medium text-[#862846]">
-                                {showAll ? 'Show less' : 'View all'} <ChevronRight className="h-3.5 w-3.5" />
-                            </button>
-                        )}
-                    </div>
-                    <ul className="mt-3 divide-y divide-neutral-200">
-                        {shown.length === 0 && <li className="py-6 text-center text-sm text-neutral-500">No announcements yet.</li>}
-                        {shown.map((a) => (
-                            <li key={a.id} className="flex gap-3 py-3">
-                                <div className="min-w-0 flex-1">
-                                    <p className="text-sm font-semibold text-neutral-900">{a.title}</p>
-                                    <p className="text-[11px] text-neutral-400">{a.date}</p>
-                                    <p className="mt-1 text-xs text-neutral-600">{a.body}</p>
-                                </div>
-                                <Megaphone className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
-                            </li>
-                        ))}
-                    </ul>
-                    <p className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-neutral-400">
-                        <Heart className="h-3 w-3" /> Curated with care for your peaceful stay
-                    </p>
-                </section>
-
-                {/* Payment history */}
-                {payments.length > 0 && (
-                    <section className="rounded-2xl border border-neutral-200 bg-white p-4">
-                        <div className="mb-1 flex items-center justify-between">
-                            <h2 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
-                                <History className="h-4 w-4 text-[#862846]" /> Payment History
+                    <section
+                        id="announcements"
+                        className="scroll-mt-20 lg:rounded-2xl lg:border lg:border-neutral-200 lg:bg-white lg:p-5"
+                    >
+                        <div className="flex items-center justify-between">
+                            <h2 className="flex items-center gap-1.5 text-base font-semibold text-neutral-900">
+                                Announcements <span className="h-1.5 w-1.5 rounded-full bg-rose-500" />
                             </h2>
-                            {payments.length > 5 && (
-                                <button
-                                    onClick={() => setShowAllHistory(!showAllHistory)}
-                                    className="flex items-center text-xs font-medium text-[#862846]"
-                                >
-                                    {showAllHistory ? 'Show less' : 'View all'} <ChevronRight className="h-3.5 w-3.5" />
+                            {announcements.length > 3 && (
+                                <button onClick={() => setShowAll(!showAll)} className="flex items-center text-xs font-medium text-[#862846]">
+                                    {showAll ? 'Show less' : 'View all'} <ChevronRight className="h-3.5 w-3.5" />
                                 </button>
                             )}
                         </div>
-
-                        <ul className="divide-y divide-neutral-100 lg:max-h-[26rem] lg:overflow-y-auto">
-                            {historyShown.map((p) => {
-                                const inReview = p.status === 'pending' && !!p.proof_image_url;
-                                const b = inReview ? { text: 'IN REVIEW', cls: 'bg-sky-50 text-sky-600' } : historyBadge[p.status];
-                                const month = new Date(p.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
-                                return (
-                                    <li key={p.payment_id} className="flex items-center gap-3 py-3">
-                                        <div className="min-w-0 flex-1">
-                                            <div className="flex items-center gap-2">
-                                                <p className="truncate text-sm font-medium text-neutral-900">{month}</p>
-                                                <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${b.cls}`}>{b.text}</span>
-                                            </div>
-                                            <p className="text-[11px] text-neutral-400">
-                                                {p.payment_method} ·{' '}
-                                                {p.status === 'paid' && p.payment_date
-                                                    ? `Paid ${fmtShort(p.payment_date)}`
-                                                    : `Due ${fmtShort(p.due_date)}`}
-                                            </p>
-                                            {p.status === 'rejected' && p.rejection_reason && (
-                                                <p className="mt-0.5 text-[11px] text-rose-600">{p.rejection_reason}</p>
-                                            )}
-                                        </div>
-
-                                        <div className="text-right">
-                                            <p className="text-sm font-semibold text-neutral-900">
-                                                ₱{Number(p.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
-                                            </p>
-                                            {p.status === 'paid' && (
-                                                <button
-                                                    onClick={() => openFor(p, 'receipt')}
-                                                    className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
-                                                >
-                                                    <Receipt className="h-3 w-3" /> Receipt
-                                                </button>
-                                            )}
-                                            {inReview && (
-                                                <button
-                                                    onClick={() => openFor(p, 'view')}
-                                                    className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 hover:underline"
-                                                >
-                                                    <Eye className="h-3 w-3" /> Proof
-                                                </button>
-                                            )}
-                                        </div>
-                                    </li>
-                                );
-                            })}
+                        <ul className="mt-3 divide-y divide-neutral-200">
+                            {shown.length === 0 && <li className="py-6 text-center text-sm text-neutral-500">No announcements yet.</li>}
+                            {shown.map((a) => (
+                                <li key={a.id} className="flex gap-3 py-3">
+                                    <div className="min-w-0 flex-1">
+                                        <p className="text-sm font-semibold text-neutral-900">{a.title}</p>
+                                        <p className="text-[11px] text-neutral-400">{a.date}</p>
+                                        <p className="mt-1 text-xs text-neutral-600">{a.body}</p>
+                                    </div>
+                                    <Megaphone className="mt-0.5 h-4 w-4 shrink-0 text-rose-300" />
+                                </li>
+                            ))}
                         </ul>
+                        <p className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-neutral-400">
+                            <Heart className="h-3 w-3" /> Curated with care for your peaceful stay
+                        </p>
                     </section>
-                )}
+
+                    {/* Payment history */}
+                    {payments.length > 0 && (
+                        <section className="rounded-2xl border border-neutral-200 bg-white p-4">
+                            <div className="mb-1 flex items-center justify-between">
+                                <h2 className="flex items-center gap-1.5 text-sm font-semibold text-neutral-900">
+                                    <History className="h-4 w-4 text-[#862846]" /> Payment History
+                                </h2>
+                                {payments.length > 5 && (
+                                    <button
+                                        onClick={() => setShowAllHistory(!showAllHistory)}
+                                        className="flex items-center text-xs font-medium text-[#862846]"
+                                    >
+                                        {showAllHistory ? 'Show less' : 'View all'} <ChevronRight className="h-3.5 w-3.5" />
+                                    </button>
+                                )}
+                            </div>
+
+                            <ul className="divide-y divide-neutral-100 lg:max-h-[26rem] lg:overflow-y-auto">
+                                {historyShown.map((p) => {
+                                    const inReview = p.status === 'pending' && !!p.proof_image_url;
+                                    const b = inReview ? { text: 'IN REVIEW', cls: 'bg-sky-50 text-sky-600' } : historyBadge[p.status];
+                                    const month = new Date(p.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                                    return (
+                                        <li key={p.payment_id} className="flex items-center gap-3 py-3">
+                                            <div className="min-w-0 flex-1">
+                                                <div className="flex items-center gap-2">
+                                                    <p className="truncate text-sm font-medium text-neutral-900">{month}</p>
+                                                    <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${b.cls}`}>{b.text}</span>
+                                                </div>
+                                                <p className="text-[11px] text-neutral-400">
+                                                    {p.payment_method} ·{' '}
+                                                    {p.status === 'paid' && p.payment_date
+                                                        ? `Paid ${fmtShort(p.payment_date)}`
+                                                        : `Due ${fmtShort(p.due_date)}`}
+                                                </p>
+                                                {p.status === 'rejected' && p.rejection_reason && (
+                                                    <p className="mt-0.5 text-[11px] text-rose-600">{p.rejection_reason}</p>
+                                                )}
+                                            </div>
+
+                                            <div className="text-right">
+                                                <p className="text-sm font-semibold text-neutral-900">
+                                                    ₱{Number(p.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
+                                                </p>
+                                                {p.status === 'paid' && (
+                                                    <button
+                                                        onClick={() => openFor(p, 'receipt')}
+                                                        className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-emerald-700 hover:underline"
+                                                    >
+                                                        <Receipt className="h-3 w-3" /> Receipt
+                                                    </button>
+                                                )}
+                                                {inReview && (
+                                                    <button
+                                                        onClick={() => openFor(p, 'view')}
+                                                        className="mt-0.5 inline-flex items-center gap-1 text-[11px] font-medium text-sky-700 hover:underline"
+                                                    >
+                                                        <Eye className="h-3 w-3" /> Proof
+                                                    </button>
+                                                )}
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </section>
+                    )}
                 </aside>
             </main>
 
-            {modal === 'upload' && <UploadModal address={address} onClose={closeModal} />}
+            {modal === 'upload' && <UploadModal address={address} additional={extra} onClose={closeModal} />}
 
             {modal === 'view' && active?.proof_image_url && (
                 <Modal title="Your Proof of Payment" onClose={closeModal}>
@@ -741,13 +752,15 @@ export default function Dashboard({
     );
 }
 
-/* ---------------- Upload Proof (with signature) ---------------- */
+/* ---------------- Upload Proof (with amount + signature) ---------------- */
 
-function UploadModal({ address, onClose }: { address: string | null; onClose: () => void }) {
-    const form = useForm<{ proof: File | null; signature: string; address: string }>({
+function UploadModal({ address, additional = false, onClose }: { address: string | null; additional?: boolean; onClose: () => void }) {
+    const form = useForm<{ proof: File | null; signature: string; address: string; amount: string; additional: boolean }>({
         proof: null,
         signature: '',
         address: address ?? '',
+        amount: '',
+        additional,
     });
 
     const send: FormEventHandler = (e) => {
@@ -760,8 +773,25 @@ function UploadModal({ address, onClose }: { address: string | null; onClose: ()
     };
 
     return (
-        <Modal title="Upload Proof of Payment" onClose={onClose}>
+        <Modal title={additional ? 'Pay Balance' : 'Upload Proof of Payment'} onClose={onClose}>
             <form onSubmit={send} className="space-y-4">
+                <div>
+                    <label className="mb-1 block text-xs font-medium text-neutral-700">
+                        {additional ? 'Amount you are paying (₱) *' : 'Amount paid (₱)'}
+                    </label>
+                    <input
+                        required={additional}
+                        type="number"
+                        step="0.01"
+                        min="1"
+                        value={form.data.amount}
+                        onChange={(e) => form.setData('amount', e.target.value)}
+                        placeholder="0.00"
+                        className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                    />
+                    {!additional && <p className="mt-1 text-[11px] text-neutral-400">Leave blank to use the amount on your bill.</p>}
+                </div>
+
                 <div>
                     <label className="mb-1 block text-xs font-medium text-neutral-700">Proof photo</label>
                     <input
@@ -793,8 +823,8 @@ function UploadModal({ address, onClose }: { address: string | null; onClose: ()
                         {m}
                     </p>
                 ))}
-                <Submit busy={form.processing} disabled={!form.data.signature}>
-                    Send proof
+                <Submit busy={form.processing} disabled={!form.data.signature || (additional && !form.data.amount)}>
+                    {additional ? 'Send balance payment' : 'Send proof'}
                 </Submit>
                 {!form.data.signature && <p className="text-center text-[11px] text-neutral-400">Please sign above before sending.</p>}
             </form>
