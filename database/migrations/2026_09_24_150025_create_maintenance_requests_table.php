@@ -1,4 +1,4 @@
-<?php
+﻿<?php
 
 use Illuminate\Database\Migrations\Migration;
 use Illuminate\Database\Schema\Blueprint;
@@ -10,7 +10,7 @@ return new class extends Migration
     {
         Schema::create('maintenance_requests', function (Blueprint $table) {
     $table->increments('request_id');
-    $table->unsignedInteger('tenant_id');
+    $table->unsignedInteger('tenant_id')->nullable();
     $table->unsignedInteger('room_id');
     $table->string('category', 100)->nullable();
     $table->string('ai_suggested_category', 100)->nullable();

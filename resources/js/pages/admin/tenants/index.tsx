@@ -722,8 +722,23 @@ function TenantModal({
         return list;
     };
 
+    // Every bed in the room with its status, for the Bed Number dropdown.
+    const bedStatuses = (room: RoomOption) => {
+        const taken = takenBeds(room);
+        const own = tenant?.room_id === room.room_id ? tenant?.bed_number : null;
+        const labels = bedLabels(room.capacity);
+        if (own && !labels.some((b) => sameBed(b, own))) labels.unshift(own);
+
+        return labels.map((bed) => ({
+            bed,
+            occupied: taken.some((t) => sameBed(t, bed)),
+            current: !!own && sameBed(own, bed),
+        }));
+    };
+
     const selectedRoom = rooms.find((r) => String(r.room_id) === data.room_id) ?? null;
     const bedsForSelected = selectedRoom ? availableBeds(selectedRoom) : [];
+    const bedList = selectedRoom ? bedStatuses(selectedRoom) : [];
 
     const changeRoom = (id: string) => {
         const room = rooms.find((r) => String(r.room_id) === id);
@@ -803,14 +818,11 @@ function TenantModal({
                             <label className={label}>Room</label>
                             <select value={data.room_id} onChange={(e) => changeRoom(e.target.value)} className={input}>
                                 <option value="">Select a room</option>
-                                {roomOptions.map((r) => {
-                                    const beds = availableBeds(r);
-                                    return (
-                                        <option key={r.room_id} value={r.room_id}>
-                                            {r.room_number} ({beds.length > 0 ? `Bed ${beds.join(', ')} free` : `${r.free} free`})
-                                        </option>
-                                    );
-                                })}
+                                {roomOptions.map((r) => (
+                                    <option key={r.room_id} value={r.room_id}>
+                                        {r.room_number} ({r.free} free)
+                                    </option>
+                                ))}
                             </select>
                             {err(errors.room_id)}
                         </div>
@@ -825,9 +837,9 @@ function TenantModal({
                                 <option value="">
                                     {!selectedRoom ? 'Select a room first' : bedsForSelected.length === 0 ? 'No free bed' : 'Select a bed'}
                                 </option>
-                                {bedsForSelected.map((b) => (
-                                    <option key={b} value={b}>
-                                        Bed {b}
+                                {bedList.map(({ bed, occupied, current }) => (
+                                    <option key={bed} value={bed} disabled={occupied}>
+                                        Bed {bed} · {occupied ? 'Occupied' : current ? 'Current bed' : 'Available'}
                                     </option>
                                 ))}
                             </select>

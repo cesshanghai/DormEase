@@ -6,23 +6,23 @@ use Illuminate\Support\Facades\Schema;
 
 return new class extends Migration
 {
-    /**
-     * Run the migrations.
-     */
     public function up(): void
     {
         Schema::table('maintenance_requests', function (Blueprint $table) {
-            //
+            if (! Schema::hasColumn('maintenance_requests', 'priority')) {
+                $table->enum('priority', ['urgent', 'routine'])
+                    ->default('routine')
+                    ->after('category');
+            }
         });
     }
 
-    /**
-     * Reverse the migrations.
-     */
     public function down(): void
     {
         Schema::table('maintenance_requests', function (Blueprint $table) {
-            //
+            if (Schema::hasColumn('maintenance_requests', 'priority')) {
+                $table->dropColumn('priority');
+            }
         });
     }
 };
