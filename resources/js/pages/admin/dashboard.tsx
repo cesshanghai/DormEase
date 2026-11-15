@@ -29,8 +29,9 @@ interface DashboardProps {
     billing: {
         target: number;
         paid: number;
-        pending: number;
-        late: number;
+        awaiting: number;
+        due: number;
+        overdue: number;
     };
 }
 
@@ -170,14 +171,16 @@ export default function AdminDashboard({ stats, billing }: DashboardProps) {
 
                 <div className="w-full h-2.5 rounded-full bg-neutral-100 overflow-hidden flex mb-6">
                     <div className="bg-emerald-500 h-full" style={{ width: `${pct(billing.paid)}%` }} />
-                    <div className="bg-amber-400 h-full" style={{ width: `${pct(billing.pending)}%` }} />
-                    <div className="bg-rose-500 h-full" style={{ width: `${pct(billing.late)}%` }} />
+                    <div className="bg-sky-400 h-full" style={{ width: `${pct(billing.awaiting)}%` }} />
+                    <div className="bg-amber-400 h-full" style={{ width: `${pct(billing.due)}%` }} />
+                    <div className="bg-rose-500 h-full" style={{ width: `${pct(billing.overdue)}%` }} />
                 </div>
 
-                <div className="grid grid-cols-3 gap-4 text-sm">
+                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
                     <LegendItem color="bg-emerald-500" label={`Paid (${pct(billing.paid)}%)`} amount={peso(billing.paid)} />
-                    <LegendItem color="bg-amber-400" label={`Pending (${pct(billing.pending)}%)`} amount={peso(billing.pending)} />
-                    <LegendItem color="bg-rose-500" label={`Late (${pct(billing.late)}%)`} amount={peso(billing.late)} />
+                    <LegendItem color="bg-sky-400" label={`Awaiting verification (${pct(billing.awaiting)}%)`} amount={peso(billing.awaiting)} />
+                    <LegendItem color="bg-amber-400" label={`Due (${pct(billing.due)}%)`} amount={peso(billing.due)} />
+                    <LegendItem color="bg-rose-500" label={`Overdue (${pct(billing.overdue)}%)`} amount={peso(billing.overdue)} />
                 </div>
             </div>
 

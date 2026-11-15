@@ -236,26 +236,26 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
     );
 
     return (
-        <div className="min-h-screen bg-white md:bg-neutral-50 flex md:items-center md:justify-center md:p-6">
+        <div className="min-h-screen md:h-screen md:overflow-hidden bg-white md:bg-neutral-50 flex md:items-center md:justify-center md:p-4">
             <Head title="Report an Issue | DormEase" />
 
-            <div className="w-full md:max-w-4xl md:grid md:grid-cols-2 md:rounded-2xl md:overflow-hidden md:shadow-[0_8px_25px_rgba(0,0,0,0.12)] flex justify-center md:block">
+            <div className="w-full md:max-w-3xl md:grid md:grid-cols-[0.8fr_1.2fr] md:rounded-2xl md:overflow-hidden md:shadow-[0_8px_25px_rgba(0,0,0,0.12)] flex justify-center md:block">
                 {/* Desktop side panel */}
                 <div
-                    className="hidden md:flex flex-col justify-between p-10 text-white"
+                    className="hidden md:flex flex-col justify-between p-7 text-white"
                     style={{ background: 'linear-gradient(160deg, #2b0a12 0%, #5c1327 55%, #8a1c3b 100%)' }}
                 >
                     <div>
-                        <div className="flex items-center gap-2 mb-10">
+                        <div className="flex items-center gap-2 mb-6">
                             <div className="w-9 h-9 rounded-lg bg-white/10 flex items-center justify-center">
                                 <Building2 className="w-5 h-5 text-rose-300" />
                             </div>
                             <span className="font-semibold text-lg">DormEase</span>
                         </div>
                         <p className="text-sm text-white/50 mb-3">Resident Portal</p>
-                        <h2 className="text-3xl font-semibold leading-snug mb-8">Report a maintenance issue in three quick steps.</h2>
+                        <h2 className="text-2xl font-semibold leading-snug mb-5">Report a maintenance issue in three quick steps.</h2>
 
-                        <ol className="space-y-4">
+                        <ol className="space-y-3">
                             {['Photo', 'Details', 'Submitted'].map((label, i) => {
                                 const n = i + 1;
                                 const finished = currentStep > n || (done && n === 3);
@@ -282,7 +282,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                 </div>
 
                 {/* Content */}
-                <div className="w-full max-w-md md:max-w-none bg-white flex flex-col md:justify-center md:px-12 md:py-10 min-h-screen md:min-h-0">
+                <div className="w-full max-w-md md:max-w-none bg-white flex flex-col md:justify-center md:px-8 md:py-6 min-h-screen md:min-h-0">
                     <div className="px-5 md:px-0 pt-5 md:pt-0 flex items-center justify-between">
                         {step === 2 && !done ? (
                             <button type="button" onClick={() => setStep(1)} className="flex items-center gap-2 text-sm text-gray-800">
@@ -304,7 +304,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                         </div>
                     </div>
 
-                    <div className="px-5 md:px-0 mt-4 flex-1 flex flex-col pb-6">
+                    <div className="px-5 md:px-0 mt-4 md:mt-3 flex-1 flex flex-col pb-6 md:pb-0">
                         {/* STEP 3: success */}
                         {done && submitted && (
                             <div className="flex-1 flex flex-col">
@@ -356,7 +356,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                         {!done && (
                             <>
                                 <div
-                                    className="rounded-2xl px-4 py-3.5 text-white flex items-center gap-3"
+                                    className="rounded-2xl px-4 py-3.5 md:py-2.5 text-white flex items-center gap-3"
                                     style={{ background: 'linear-gradient(90deg, #862846 0%, #5a1029 100%)' }}
                                 >
                                     <span className="w-9 h-9 rounded-lg bg-white/15 flex items-center justify-center">
@@ -378,16 +378,16 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                     <form onSubmit={submit} className="flex-1 flex flex-col">
                                         {step === 1 && (
                                             <div className="flex-1">
-                                                <h1 className="mt-6 text-[22px] font-semibold text-gray-900">Add Photo of the Issue</h1>
+                                                <h1 className="mt-6 md:mt-4 text-[22px] md:text-lg font-semibold text-gray-900">Add Photo of the Issue</h1>
                                                 <p className="mt-1 text-sm text-gray-500">
                                                     Please upload or capture a clear photo of the maintenance concern so our team can
                                                     evaluate it quickly.
                                                 </p>
 
-                                                <div className="mt-5 rounded-2xl border border-neutral-200 bg-white p-6 text-center shadow-sm">
+                                                <div className="mt-5 md:mt-3 rounded-2xl border border-neutral-200 bg-white p-6 md:p-4 text-center shadow-sm">
                                                     {preview ? (
                                                         <div>
-                                                            <img src={preview} alt="Issue preview" className="mx-auto max-h-64 rounded-xl object-contain" />
+                                                            <img src={preview} alt="Issue preview" className="mx-auto max-h-64 md:max-h-36 rounded-xl object-contain" />
                                                             <button
                                                                 type="button"
                                                                 onClick={() => galleryRef.current?.click()}
@@ -431,7 +431,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                     {fileInputs}
                                                 </div>
 
-                                                <div className="mt-4 flex gap-2 rounded-xl bg-neutral-100 p-3 text-xs text-gray-600">
+                                                <div className="mt-4 md:mt-3 flex gap-2 rounded-xl bg-neutral-100 p-3 text-xs text-gray-600">
                                                     <Lightbulb className="w-4 h-4 text-[#9d234d] shrink-0" />
                                                     <div>
                                                         <p className="font-semibold text-gray-800">Helpful Tip</p>
@@ -445,7 +445,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                         {step === 2 && (
                                             <div className="flex-1">
                                                 {/* Photo attached */}
-                                                <div className="mt-5 flex items-center gap-3">
+                                                <div className="mt-5 md:mt-3 flex items-center gap-3">
                                                     <div className="w-14 h-14 rounded-xl bg-neutral-100 overflow-hidden shrink-0">
                                                         {preview && <img src={preview} alt="" className="w-full h-full object-cover" />}
                                                     </div>
@@ -475,7 +475,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                     {fileInputs}
                                                 </div>
 
-                                                <hr className="my-5 border-neutral-200" />
+                                                <hr className="my-5 md:my-3 border-neutral-200" />
 
                                                 <div className="flex items-center justify-between">
                                                     <p className="flex items-center gap-1.5 text-sm font-semibold text-gray-800">
@@ -496,7 +496,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                                 key={c}
                                                                 type="button"
                                                                 onClick={() => chooseCategory(c)}
-                                                                className={`flex items-center justify-center gap-2 py-3 rounded-xl text-sm font-medium transition ${
+                                                                className={`flex items-center justify-center gap-2 py-3 md:py-2 rounded-xl text-sm font-medium transition ${
                                                                     selected ? 'bg-[#862846] text-white' : 'bg-neutral-100 text-gray-600'
                                                                 }`}
                                                             >
@@ -507,7 +507,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                     })}
                                                 </div>
 
-                                                <div className="mt-5 flex items-center justify-between">
+                                                <div className="mt-5 md:mt-3 flex items-center justify-between">
                                                     <label htmlFor="desc" className="text-sm font-semibold text-gray-800">
                                                         Description (Optional)
                                                     </label>
@@ -517,7 +517,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                                     id="desc"
                                                     value={data.description}
                                                     onChange={(e) => onDescriptionChange(e.target.value)}
-                                                    rows={4}
+                                                    rows={3}
                                                     placeholder="e.g. The bathroom faucet is continuously dripping and won't turn off tightly."
                                                     className="mt-2 w-full rounded-xl bg-neutral-100 border border-transparent px-4 py-3 text-sm focus:bg-white focus:outline-none focus:border-[#9d234d]"
                                                 />
@@ -534,7 +534,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
 
                                         {(localError || serverError) && <p className="mt-4 text-sm text-red-500">{localError || serverError}</p>}
 
-                                        <div className="mt-6">
+                                        <div className="mt-6 md:mt-4">
                                             {step === 1 ? (
                                                 <>
                                                     <button
@@ -569,7 +569,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                             </>
                         )}
 
-                        <p className="mt-6 text-center text-[11px] text-gray-400">A simpler, smarter way to run a dormitory</p>
+                        <p className="mt-6 md:mt-3 text-center text-[11px] text-gray-400">A simpler, smarter way to run a dormitory</p>
                     </div>
                 </div>
             </div>

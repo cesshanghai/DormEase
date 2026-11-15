@@ -24,6 +24,7 @@ class DashboardController extends Controller
         $payment = null;
         $paymentData = null;
         $payments = [];
+        $canUpload = false;
 
         if ($profile && $profile->room) {
             $room = [
@@ -43,7 +44,15 @@ class DashboardController extends Controller
                 ->limit(24)
                 ->get();
 
-            $payment = $history->first();
+            // The bill the resident must act on: oldest unpaid one. Falls back to the latest row (e.g. Paid).
+            $openBill = Payment::where('tenant_id', $profile->tenant_id)
+                ->where('status', '!=', 'paid')
+                ->orderBy('due_date')
+                ->orderBy('payment_id')
+                ->first();
+
+            $payment = $openBill ?? $history->first();
+            $canUpload = $openBill && ! $openBill->proof_image_url;
 
             if ($payment) {
                 $rent = [
@@ -66,6 +75,7 @@ class DashboardController extends Controller
             'rent' => $rent,
             'payment' => $paymentData,
             'payments' => $payments,
+            'canUpload' => (bool) $canUpload,
             'address' => $profile?->address,
             'announcements' => $this->announcements(),
             // Fixed authorized signature (set by the admin in Settings), shown on the receipt.
@@ -89,6 +99,8 @@ class DashboardController extends Controller
             'proof_image_url' => $this->publicPath($payment->proof_image_url),
             'tenant_signature' => $payment->tenant_signature,
             'rejection_reason' => $payment->rejection_reason,
+            'reminder_message' => $payment->reminder_message,
+            'reminder_sent_at' => $payment->reminder_sent_at,
         ];
     }
 

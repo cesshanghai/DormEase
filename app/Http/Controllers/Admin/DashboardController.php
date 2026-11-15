@@ -34,14 +34,18 @@ class DashboardController extends Controller
         $endOfMonth = Carbon::now()->endOfMonth();
 
         $paidStatuses = ['paid', 'verified'];
-        $unpaidStatuses = ['pending'];
+        $unpaidStatuses = ['pending', 'overdue', 'rejected'];
 
         $monthlyPayments = Payment::whereBetween('due_date', [$startOfMonth, $endOfMonth]);
+        $hasProof = fn ($q) => $q->whereNotNull('proof_image_url')->where('proof_image_url', '!=', '');
+        $noProof = fn ($q) => $q->where(fn ($w) => $w->whereNull('proof_image_url')->orWhere('proof_image_url', ''));
 
+        // Four buckets that add up to the target: Paid, Awaiting verification, Due, Overdue.
         $billableTarget = (float) (clone $monthlyPayments)->sum('amount');
         $paidTotal = (float) (clone $monthlyPayments)->whereIn('status', $paidStatuses)->sum('amount');
-        $lateTotal = (float) (clone $monthlyPayments)->whereIn('status', $unpaidStatuses)->where('due_date', '<', now())->sum('amount');
-        $pendingTotal = (float) (clone $monthlyPayments)->whereIn('status', $unpaidStatuses)->where('due_date', '>=', now())->sum('amount');
+        $awaitingTotal = (float) $hasProof((clone $monthlyPayments)->whereIn('status', $unpaidStatuses))->sum('amount');
+        $overdueTotal = (float) $noProof((clone $monthlyPayments)->whereIn('status', $unpaidStatuses))->where('due_date', '<', today())->sum('amount');
+        $dueTotal = (float) $noProof((clone $monthlyPayments)->whereIn('status', $unpaidStatuses))->where('due_date', '>=', today())->sum('amount');
 
         return Inertia::render('admin/dashboard', [
             'stats' => [
@@ -58,8 +62,9 @@ class DashboardController extends Controller
             'billing' => [
                 'target' => $billableTarget,
                 'paid' => $paidTotal,
-                'pending' => $pendingTotal,
-                'late' => $lateTotal,
+                'awaiting' => $awaitingTotal,
+                'due' => $dueTotal,
+                'overdue' => $overdueTotal,
             ],
         ]);
     }

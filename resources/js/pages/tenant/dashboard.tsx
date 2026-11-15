@@ -39,12 +39,14 @@ interface TenantPayment {
     payment_id: number;
     amount: string;
     status: 'pending' | 'paid' | 'overdue' | 'rejected';
-    payment_method: string;
+    payment_method: string | null;
     due_date: string;
     payment_date: string | null;
     proof_image_url: string | null;
     tenant_signature: string | null;
     rejection_reason: string | null;
+    reminder_message?: string | null;
+    reminder_sent_at?: string | null;
 }
 
 interface Props {
@@ -52,6 +54,7 @@ interface Props {
     rent?: { amount: number; status: 'pending' | 'review' | 'paid' } | null;
     payment?: TenantPayment | null;
     payments?: TenantPayment[];
+    canUpload?: boolean;
     address?: string | null;
     announcements?: Announcement[];
     authorizedSignature?: string | null;
@@ -79,7 +82,7 @@ const maroon = 'linear-gradient(135deg, #862846 0%, #5a1029 100%)';
 
 const historyBadge = {
     paid: { text: 'PAID', cls: 'bg-emerald-50 text-emerald-600' },
-    pending: { text: 'PENDING', cls: 'bg-amber-50 text-amber-600' },
+    pending: { text: 'DUE', cls: 'bg-amber-50 text-amber-600' },
     overdue: { text: 'OVERDUE', cls: 'bg-rose-50 text-rose-600' },
     rejected: { text: 'REJECTED', cls: 'bg-rose-50 text-rose-600' },
 } as const;
@@ -291,6 +294,7 @@ export default function Dashboard({
     rent = null,
     payment = null,
     payments = [],
+    canUpload = false,
     address = null,
     announcements = [],
     authorizedSignature = null,
@@ -304,8 +308,6 @@ export default function Dashboard({
     const [showAll, setShowAll] = useState(false);
     const [showAllHistory, setShowAllHistory] = useState(false);
     const [activeId, setActiveId] = useState<number | null>(null);
-    // true = "Pay Balance" (a new extra payment), false = normal proof upload for the current bill.
-    const [extra, setExtra] = useState(false);
 
     // The payment the open modal is about: a history row if one was picked, else the latest.
     const active = payments.find((p) => p.payment_id === activeId) ?? payment;
@@ -315,9 +317,8 @@ export default function Dashboard({
         setModal(m);
     };
 
-    const openUpload = (isExtra = false) => {
+    const openUpload = () => {
         setActiveId(null);
-        setExtra(isExtra);
         setModal('upload');
     };
 
@@ -326,26 +327,30 @@ export default function Dashboard({
         setActiveId(null);
     };
 
-    // Work out the rent status from the latest payment (falls back to the old `rent` prop).
+    // A rejected proof is cleared and the bill goes back to Due, with the admin's reason kept on it.
+    const isRejected = (p: TenantPayment) =>
+        p.status === 'rejected' || (p.status === 'pending' && !p.proof_image_url && !!p.rejection_reason);
+    const isPastDue = (p: TenantPayment) => p.status === 'overdue' || new Date(p.due_date.slice(0, 10)) < new Date(new Date().toLocaleDateString('en-CA'));
+
+    // Work out the bill status: Due / Awaiting verification / Overdue / Paid.
     const rentKey: 'pending' | 'review' | 'paid' | 'overdue' = payment
         ? payment.status === 'paid'
             ? 'paid'
-            : payment.status === 'overdue'
-              ? 'overdue'
-              : payment.status === 'pending' && payment.proof_image_url
-                ? 'review'
+            : payment.proof_image_url
+              ? 'review'
+              : isPastDue(payment)
+                ? 'overdue'
                 : 'pending'
         : (rent?.status ?? 'pending');
 
     const badges = {
         paid: { text: 'PAID', cls: 'bg-emerald-50 text-emerald-600' },
-        review: { text: 'IN REVIEW', cls: 'bg-sky-50 text-sky-600' },
+        review: { text: 'AWAITING VERIFICATION', cls: 'bg-sky-50 text-sky-600' },
         overdue: { text: 'OVERDUE', cls: 'bg-rose-50 text-rose-600' },
-        pending: { text: 'PENDING', cls: 'bg-amber-50 text-amber-600' },
+        pending: { text: 'DUE', cls: 'bg-amber-50 text-amber-600' },
     };
     const badge = badges[rentKey];
     const amount = payment ? Number(payment.amount) : (rent?.amount ?? 0);
-    const canUpload = rentKey === 'pending' || rentKey === 'overdue';
 
     const shown = showAll ? announcements : announcements.slice(0, 3);
     const historyShown = showAllHistory ? payments : payments.slice(0, 5);
@@ -378,7 +383,7 @@ export default function Dashboard({
                     action: 'sign',
                 });
             }
-        } else if (payment.status === 'rejected') {
+        } else if (isRejected(payment)) {
             notices.push({
                 id: `payment-${payment.payment_id}-rejected`,
                 icon: AlertTriangle,
@@ -420,6 +425,20 @@ export default function Dashboard({
             });
         }
     }
+    // Payment reminders the admin sent. A new reminder gets a new id, so it shows as unread again.
+    payments
+        .filter((p) => p.reminder_message && p.reminder_sent_at && p.status !== 'paid' && !p.proof_image_url)
+        .forEach((p) =>
+            notices.unshift({
+                id: `reminder-${p.payment_id}-${p.reminder_sent_at}`,
+                icon: Bell,
+                tone: 'bg-rose-50 text-rose-600',
+                title: 'Payment reminder',
+                body: p.reminder_message as string,
+                time: fmtShort(p.reminder_sent_at as string),
+                action: 'upload',
+            }),
+        );
     announcements.slice(0, 10).forEach((a) =>
         notices.push({
             id: `announcement-${a.id}`,
@@ -506,10 +525,14 @@ export default function Dashboard({
                         <section className="rounded-2xl border border-neutral-200 bg-white p-4">
                             <div className="flex items-center justify-between">
                                 <p className="text-[11px] text-neutral-500">Rent Status</p>
-                                <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>{badge.text}</span>
+                                {(payment || rent) && (
+                                    <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>{badge.text}</span>
+                                )}
                             </div>
                             <p className="mt-2 text-xl font-semibold text-neutral-900">₱{amount.toLocaleString()}</p>
-                            <p className="text-xs text-neutral-500">per bed space</p>
+                            <p className="text-xs text-neutral-500">
+                                {payment && rentKey !== 'paid' ? `Due ${fmtShort(payment.due_date)}` : payment ? 'per bed space' : 'No bill yet'}
+                            </p>
 
                             {canUpload && (
                                 <button
@@ -535,12 +558,6 @@ export default function Dashboard({
                                     >
                                         <Receipt className="h-3.5 w-3.5" /> View Receipt
                                     </button>
-                                    <button
-                                        onClick={() => openUpload(true)}
-                                        className="mt-2 flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 py-2 text-xs font-medium text-[#862846] hover:bg-rose-100"
-                                    >
-                                        <Upload className="h-3.5 w-3.5" /> Pay Balance
-                                    </button>
                                 </>
                             )}
                         </section>
@@ -554,7 +571,7 @@ export default function Dashboard({
                                 <span className="text-[11px] text-neutral-400">Due {fmtShort(payment.due_date)}</span>
                             </div>
 
-                            {payment.status === 'rejected' && (
+                            {isRejected(payment) && (
                                 <div className="mb-3 rounded-lg border border-rose-100 bg-rose-50 px-3 py-2 text-xs text-rose-700">
                                     Your last proof was rejected{payment.rejection_reason ? `: ${payment.rejection_reason}` : '.'} Please upload a clear photo
                                     again.
@@ -667,7 +684,7 @@ export default function Dashboard({
                             <ul className="divide-y divide-neutral-100 lg:max-h-[26rem] lg:overflow-y-auto">
                                 {historyShown.map((p) => {
                                     const inReview = p.status === 'pending' && !!p.proof_image_url;
-                                    const b = inReview ? { text: 'IN REVIEW', cls: 'bg-sky-50 text-sky-600' } : historyBadge[p.status];
+                                    const b = inReview ? { text: 'AWAITING VERIFICATION', cls: 'bg-sky-50 text-sky-600' } : historyBadge[p.status];
                                     const month = new Date(p.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
                                     return (
                                         <li key={p.payment_id} className="flex items-center gap-3 py-3">
@@ -682,7 +699,7 @@ export default function Dashboard({
                                                         ? `Paid ${fmtShort(p.payment_date)}`
                                                         : `Due ${fmtShort(p.due_date)}`}
                                                 </p>
-                                                {p.status === 'rejected' && p.rejection_reason && (
+                                                {isRejected(p) && p.rejection_reason && (
                                                     <p className="mt-0.5 text-[11px] text-rose-600">{p.rejection_reason}</p>
                                                 )}
                                             </div>
@@ -717,7 +734,7 @@ export default function Dashboard({
                 </aside>
             </main>
 
-            {modal === 'upload' && <UploadModal address={address} additional={extra} onClose={closeModal} />}
+            {modal === 'upload' && <UploadModal address={address} onClose={closeModal} />}
 
             {modal === 'view' && active?.proof_image_url && (
                 <Modal title="Your Proof of Payment" onClose={closeModal}>
@@ -754,13 +771,11 @@ export default function Dashboard({
 
 /* ---------------- Upload Proof (with amount + signature) ---------------- */
 
-function UploadModal({ address, additional = false, onClose }: { address: string | null; additional?: boolean; onClose: () => void }) {
-    const form = useForm<{ proof: File | null; signature: string; address: string; amount: string; additional: boolean }>({
+function UploadModal({ address, onClose }: { address: string | null; onClose: () => void }) {
+    const form = useForm<{ proof: File | null; signature: string; address: string }>({
         proof: null,
         signature: '',
         address: address ?? '',
-        amount: '',
-        additional,
     });
 
     const send: FormEventHandler = (e) => {
@@ -773,25 +788,8 @@ function UploadModal({ address, additional = false, onClose }: { address: string
     };
 
     return (
-        <Modal title={additional ? 'Pay Balance' : 'Upload Proof of Payment'} onClose={onClose}>
+        <Modal title="Upload Proof of Payment" onClose={onClose}>
             <form onSubmit={send} className="space-y-4">
-                <div>
-                    <label className="mb-1 block text-xs font-medium text-neutral-700">
-                        {additional ? 'Amount you are paying (₱) *' : 'Amount paid (₱)'}
-                    </label>
-                    <input
-                        required={additional}
-                        type="number"
-                        step="0.01"
-                        min="1"
-                        value={form.data.amount}
-                        onChange={(e) => form.setData('amount', e.target.value)}
-                        placeholder="0.00"
-                        className="w-full rounded-lg border border-neutral-300 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-[#862846]"
-                    />
-                    {!additional && <p className="mt-1 text-[11px] text-neutral-400">Leave blank to use the amount on your bill.</p>}
-                </div>
-
                 <div>
                     <label className="mb-1 block text-xs font-medium text-neutral-700">Proof photo</label>
                     <input
@@ -823,8 +821,8 @@ function UploadModal({ address, additional = false, onClose }: { address: string
                         {m}
                     </p>
                 ))}
-                <Submit busy={form.processing} disabled={!form.data.signature || (additional && !form.data.amount)}>
-                    {additional ? 'Send balance payment' : 'Send proof'}
+                <Submit busy={form.processing} disabled={!form.data.signature}>
+                    Send proof
                 </Submit>
                 {!form.data.signature && <p className="text-center text-[11px] text-neutral-400">Please sign above before sending.</p>}
             </form>

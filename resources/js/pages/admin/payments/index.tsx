@@ -4,6 +4,7 @@ import {
     AlertTriangle,
     Banknote,
     Calendar,
+    CalendarPlus,
     Check,
     CheckCircle2,
     FileText,
@@ -36,7 +37,7 @@ interface Payment {
     late_fee?: string | null;
     due_date: string;
     payment_date: string | null;
-    payment_method: string;
+    payment_method: string | null;
     status: 'pending' | 'paid' | 'overdue' | 'rejected';
     proof_image_url: string | null;
     rejection_reason: string | null;
@@ -112,6 +113,7 @@ type ModalState =
     | { type: 'remind'; payment: Payment }
     | { type: 'reject'; payment: Payment }
     | { type: 'verify'; payment: Payment }
+    | { type: 'generate' }
     | { type: 'proof'; payment: Payment }
     | { type: 'edit'; payment: Payment }
     | { type: 'delete'; payment: Payment }
@@ -123,6 +125,8 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
     const [statusFilter, setStatusFilter] = useState(filters.status ?? 'all');
     const [month, setMonth] = useState(currentMonth);
     const [modal, setModal] = useState<ModalState>(null);
+    const [billMonth, setBillMonth] = useState(currentMonth);
+    const [billDue, setBillDue] = useState(`${currentMonth}-01`);
 
     const applyFilters = (s: string, st: string, m: string) => {
         router.get('/admin/payments', { search: s || undefined, status: st !== 'all' ? st : undefined, month: m }, {
@@ -178,6 +182,49 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
                 >
                     <Plus className="w-4 h-4" /> Record Manual Payment
                 </button>
+            </div>
+
+            {/* Monthly billing: creates one bill per Active resident */}
+            <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5">
+                <div className="flex items-center gap-3">
+                    <div className="flex h-10 w-10 items-center justify-center rounded-full bg-rose-50 text-[#862846]">
+                        <CalendarPlus className="h-5 w-5" />
+                    </div>
+                    <div>
+                        <p className="text-sm font-semibold text-neutral-900">Monthly Billing</p>
+                        <p className="text-xs text-neutral-500">Creates one bill for every Active resident. Residents who already have a bill that month are skipped.</p>
+                    </div>
+                </div>
+                <div className="flex flex-wrap items-end gap-3">
+                    <label className="text-xs font-medium text-neutral-600">
+                        Billing month
+                        <input
+                            type="month"
+                            value={billMonth}
+                            onChange={(e) => {
+                                setBillMonth(e.target.value);
+                                if (e.target.value) setBillDue(`${e.target.value}-01`);
+                            }}
+                            className="mt-1 block rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                        />
+                    </label>
+                    <label className="text-xs font-medium text-neutral-600">
+                        Due date
+                        <input
+                            type="date"
+                            value={billDue}
+                            onChange={(e) => setBillDue(e.target.value)}
+                            className="mt-1 block rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                        />
+                    </label>
+                    <button
+                        onClick={() => setModal({ type: 'generate' })}
+                        disabled={!billMonth || !billDue}
+                        className="flex items-center gap-1.5 rounded-lg bg-[#862846] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#6f1f3a] disabled:opacity-50"
+                    >
+                        <CalendarPlus className="h-4 w-4" /> Generate Billing
+                    </button>
+                </div>
             </div>
 
             {status && <div className="mb-4 rounded-lg bg-emerald-50 text-emerald-700 text-sm px-4 py-2.5">{status}</div>}
@@ -314,15 +361,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
                                         </td>
                                         <td className="px-5 py-4">
                                             <div className="flex items-center justify-end gap-1.5">
-                                                <button
-                                                    title="Record payment"
-                                                    onClick={() =>
-                                                        setModal({ type: 'record', tenantId: String(u.tenant_id), dueDate: u.due_date.slice(0, 10) })
-                                                    }
-                                                    className="flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-3 py-1.5 text-xs font-medium text-[#862846] hover:bg-rose-100"
-                                                >
-                                                    <Plus className="h-3.5 w-3.5" /> Record payment
-                                                </button>
+                                                <span className="text-xs text-neutral-400">Generate billing first</span>
                                             </div>
                                         </td>
                                     </tr>
@@ -334,6 +373,15 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
                                 const paid = p.status === 'paid';
                                 const lateDays = paid ? 0 : daysLateUnpaid(p.due_date);
                                 const untilDue = daysUntilDue(p.due_date);
+                                // Bill label: Due / Awaiting verification / Overdue / Paid
+                                const label = paid ? 'paid' : p.proof_image_url ? 'awaiting verification' : lateDays > 0 ? 'overdue' : 'due';
+                                const labelCls = paid
+                                    ? statusStyle.paid
+                                    : p.proof_image_url
+                                      ? 'bg-sky-50 text-sky-600'
+                                      : lateDays > 0
+                                        ? statusStyle.overdue
+                                        : statusStyle.pending;
                                 return (
                                     <tr key={p.payment_id}>
                                         <td className="px-5 py-4">
@@ -355,15 +403,17 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
                                             )}
                                         </td>
                                         <td className="px-5 py-4">
-                                            <span className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700">
-                                                {p.payment_method}
-                                            </span>
+                                            {p.payment_method ? (
+                                                <span className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700">
+                                                    {p.payment_method}
+                                                </span>
+                                            ) : (
+                                                <span className="text-xs text-neutral-400">—</span>
+                                            )}
                                         </td>
                                         <td className="px-5 py-4 text-neutral-600">{fmtDate(p.due_date)}</td>
                                         <td className="px-5 py-4">
-                                            <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[paid ? 'paid' : 'pending']}`}>
-                                                ● {paid ? 'paid' : 'pending'}
-                                            </span>
+                                            <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${labelCls}`}>● {label}</span>
                                             {paid ? (
                                                 (() => {
                                                     const late = daysPaidLate(p.payment_date, p.due_date);
@@ -496,6 +546,9 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
             {modal?.type === 'remind' && <ReminderModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'reject' && <RejectModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'verify' && <VerifyModal payment={modal.payment} onClose={() => setModal(null)} />}
+            {modal?.type === 'generate' && (
+                <GenerateBillingModal month={billMonth} dueDate={billDue} result={status ?? null} onClose={() => setModal(null)} />
+            )}
             {modal?.type === 'proof' && (
                 <ProofModal
                     payment={modal.payment}
@@ -888,8 +941,11 @@ function PaymentFormModal({
 function ReminderModal({ payment, onClose }: { payment: Payment; onClose: () => void }) {
     const [processing, setProcessing] = useState(false);
 
+    const isLate = new Date(payment.due_date.slice(0, 10)) < new Date(new Date().toLocaleDateString('en-CA'));
+    const message = `Hi ${payment.tenant.user.full_name.split(' ')[0]}, this is a friendly reminder that your rent of ${money(Number(payment.amount))} for Room ${payment.tenant.room?.room_number ?? '—'} ${isLate ? 'is now overdue' : 'is due'}. Please settle on or before ${fmtDate(payment.due_date)}, or upload your proof of payment through the app.`;
+
     const send = () => {
-        router.post(`/admin/payments/${payment.payment_id}/remind`, {}, {
+        router.post(`/admin/payments/${payment.payment_id}/remind`, { message }, {
             preserveScroll: true,
             onStart: () => setProcessing(true),
             onFinish: () => setProcessing(false),
@@ -927,11 +983,7 @@ function ReminderModal({ payment, onClose }: { payment: Payment; onClose: () => 
                 </div>
 
                 <p className="text-sm font-medium text-neutral-700 mb-1">Reminder Message</p>
-                <div className="rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm text-neutral-600 mb-4">
-                    Hi {payment.tenant.user.full_name.split(' ')[0]}, this is a friendly reminder that your rent of{' '}
-                    {money(Number(payment.amount))} for Room {payment.tenant.room?.room_number ?? '—'} is now overdue. Please settle
-                    on or before {fmtDate(payment.due_date)}, or upload your proof of payment through the app.
-                </div>
+                <div className="rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm text-neutral-600 mb-4">{message}</div>
 
                 <div className="flex gap-3">
                     <button onClick={onClose} className="flex-1 py-2.5 rounded-lg border border-neutral-300 text-sm text-neutral-600">
@@ -982,11 +1034,11 @@ function RejectModal({ payment, onClose }: { payment: Payment; onClose: () => vo
 
                 <div className="flex items-start gap-2 rounded-lg bg-rose-50 border border-rose-100 p-3 text-xs text-rose-700 my-4">
                     <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                    The tenant will be notified and the bill will stay unpaid until a new proof is submitted.
+                    The proof is removed and the bill goes back to Due so the tenant can upload again.
                 </div>
 
                 <form onSubmit={submit}>
-                    <label className="block text-sm font-medium text-neutral-700 mb-1">Reason (optional)</label>
+                    <label className="block text-sm font-medium text-neutral-700 mb-1">Reason *</label>
                     <textarea
                         value={data.rejection_reason}
                         onChange={(e) => setData('rejection_reason', e.target.value)}
@@ -1015,7 +1067,7 @@ function RejectModal({ payment, onClose }: { payment: Payment; onClose: () => vo
                         </button>
                         <button
                             type="submit"
-                            disabled={processing}
+                            disabled={processing || !data.rejection_reason.trim()}
                             className="flex-1 py-2.5 rounded-lg bg-rose-600 text-white text-sm font-medium hover:bg-rose-700 disabled:opacity-60"
                         >
                             {processing ? 'Rejecting...' : 'Reject Payment'}
@@ -1028,6 +1080,94 @@ function RejectModal({ payment, onClose }: { payment: Payment; onClose: () => vo
 }
 
 /* ---------------- Confirm Payment Verification ---------------- */
+
+function GenerateBillingModal({
+    month,
+    dueDate,
+    result,
+    onClose,
+}: {
+    month: string;
+    dueDate: string;
+    result: string | null;
+    onClose: () => void;
+}) {
+    const [processing, setProcessing] = useState(false);
+    const [done, setDone] = useState(false);
+    const monthLabel = new Date(`${month}-01`).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+
+    const generate = () => {
+        router.post('/admin/payments/generate', { month, due_date: dueDate }, {
+            preserveScroll: true,
+            onStart: () => setProcessing(true),
+            onFinish: () => setProcessing(false),
+            onSuccess: () => setDone(true),
+        });
+    };
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl w-full max-w-sm p-6 text-center">
+                <div
+                    className={`w-14 h-14 rounded-full text-white flex items-center justify-center mx-auto mb-4 ${done ? 'bg-emerald-500' : 'bg-[#862846]'}`}
+                >
+                    {done ? <Check className="w-6 h-6" /> : <CalendarPlus className="w-6 h-6" />}
+                </div>
+
+                {done ? (
+                    <>
+                        <h2 className="text-base font-semibold text-neutral-900 mb-2">Billing Generated</h2>
+                        <p className="text-sm text-neutral-500 mb-5">{result ?? `Billing for ${monthLabel} is done.`}</p>
+                        <button
+                            onClick={onClose}
+                            className="w-full py-2.5 rounded-lg text-white text-sm font-medium"
+                            style={{ background: 'linear-gradient(90deg, #e8557a 0%, #862846 100%)' }}
+                        >
+                            Done
+                        </button>
+                    </>
+                ) : (
+                    <>
+                        <h2 className="text-base font-semibold text-neutral-900 mb-2">Generate Billing?</h2>
+                        <p className="text-sm text-neutral-500 mb-4">
+                            This creates one bill for every Active resident for <span className="font-medium text-neutral-700">{monthLabel}</span>.
+                        </p>
+
+                        <div className="rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm flex justify-between mb-4 text-left">
+                            <div>
+                                <p className="text-xs text-neutral-400">BILLING MONTH</p>
+                                <p className="text-neutral-700">{monthLabel}</p>
+                            </div>
+                            <div className="text-right">
+                                <p className="text-xs text-neutral-400">DUE DATE</p>
+                                <p className="text-neutral-700">{fmtDate(dueDate)}</p>
+                            </div>
+                        </div>
+
+                        <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-100 p-3 text-xs text-amber-700 mb-5 text-left">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            Amount is each resident&apos;s room rate. Residents who already have a bill that month, or who move in after it, are skipped.
+                        </div>
+
+                        <div className="flex gap-3">
+                            <button onClick={onClose} className="flex-1 py-2.5 rounded-lg bg-neutral-100 text-sm font-medium text-neutral-700 hover:bg-neutral-200">
+                                Cancel
+                            </button>
+                            <button
+                                onClick={generate}
+                                disabled={processing}
+                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
+                                style={{ background: 'linear-gradient(90deg, #e8557a 0%, #862846 100%)' }}
+                            >
+                                {processing ? 'Generating...' : 'Generate'}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
 
 function VerifyModal({ payment, onClose }: { payment: Payment; onClose: () => void }) {
     const [processing, setProcessing] = useState(false);

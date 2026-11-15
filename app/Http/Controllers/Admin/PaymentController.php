@@ -10,9 +10,11 @@ use Carbon\Carbon;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Storage;
 use Inertia\Inertia;
+use Illuminate\Validation\ValidationException;
 use Inertia\Response;
 
 class PaymentController extends Controller
@@ -179,6 +181,49 @@ class PaymentController extends Controller
             ->all();
     }
 
+    /** Create one bill per Active resident for the chosen month. */
+    public function generateBilling(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'month' => ['required', 'date_format:Y-m'],
+            'due_date' => ['nullable', 'date'],
+        ]);
+
+        $start = Carbon::createFromFormat('Y-m-d', $data['month'].'-01')->startOfMonth();
+        $end = $start->copy()->endOfMonth();
+        $dueDate = Carbon::parse($data['due_date'] ?? $start)->toDateString();
+
+        $created = 0;
+        $skipped = 0;
+
+        DB::transaction(function () use ($start, $end, $dueDate, &$created, &$skipped) {
+            $residents = TenantProfile::with('room')->where('status', 'active')->get();
+
+            foreach ($residents as $t) {
+                $movedInLater = $t->move_in_date && $t->move_in_date->gt($end);
+                $hasBill = Payment::where('tenant_id', $t->tenant_id)
+                    ->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])
+                    ->exists();
+
+                if ($movedInLater || $hasBill || ! $t->room) {
+                    $skipped++;
+                    continue;
+                }
+
+                Payment::create([
+                    'tenant_id' => $t->tenant_id,
+                    'amount' => $t->room->monthly_rate,
+                    'due_date' => $dueDate,
+                    'status' => 'pending',
+                    'payment_method' => null,
+                ]);
+                $created++;
+            }
+        });
+
+        return back()->with('status', "{$created} bills created, {$skipped} skipped.");
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -219,19 +264,20 @@ class PaymentController extends Controller
             $values['proof_image_url'] = asset('storage/' . $path);
         }
 
-        $existing = Payment::where('tenant_id', $tenant->tenant_id)
-            ->whereBetween('due_date', [$dueDate->copy()->startOfMonth(), $dueDate->copy()->endOfMonth()])
+        // Never creates a new row: the payment is applied to the resident's oldest unpaid bill.
+        $bill = Payment::where('tenant_id', $tenant->tenant_id)
             ->where('status', '!=', 'paid')
+            ->orderBy('due_date')
+            ->orderBy('payment_id')
             ->first();
 
-        if ($existing) {
-            $existing->update($values);
-        } else {
-            Payment::create($values + [
-                'tenant_id' => $tenant->tenant_id,
-                'due_date' => $dueDate->toDateString(),
+        if (! $bill) {
+            throw ValidationException::withMessages([
+                'tenant_id' => 'This resident has no unpaid bill. Generate the billing first.',
             ]);
         }
+
+        $bill->update($values + ['recorded_or_verified_by' => $request->user()->getKey()]);
 
         return back()->with('status', 'Payment recorded and marked as Paid.');
     }
@@ -281,6 +327,7 @@ class PaymentController extends Controller
             'status' => 'paid',
             'payment_date' => $payment->payment_date ?? now()->toDateString(),
             'rejection_reason' => null,
+            'recorded_or_verified_by' => $request->user()->getKey(),
         ]);
 
         return back()->with('status', 'Payment verified and marked as Paid.');
@@ -289,19 +336,42 @@ class PaymentController extends Controller
     public function reject(Request $request, Payment $payment): RedirectResponse
     {
         $data = $request->validate([
-            'rejection_reason' => ['nullable', 'string', 'max:255'],
+            'rejection_reason' => ['required', 'string', 'max:255'],
         ]);
+
+        // Back to "Due": proof removed, status stays pending, so the resident can upload again.
+        $diskPath = $this->proofDiskPath($payment->getRawOriginal('proof_image_url'));
+        if ($diskPath) {
+            Storage::disk('public')->delete($diskPath);
+        }
 
         $payment->update([
-            'status' => 'rejected',
-            'rejection_reason' => $data['rejection_reason'] ?? null,
+            'status' => 'pending',
+            'proof_image_url' => null,
+            'payment_method' => null,
+            'rejection_reason' => $data['rejection_reason'],
         ]);
 
-        return back()->with('status', 'Payment proof rejected.');
+        return back()->with('status', 'Payment proof rejected. The bill is back to Due.');
     }
 
-    public function remind(Payment $payment): RedirectResponse
+    public function remind(Request $request, Payment $payment): RedirectResponse
     {
+        if ($payment->status === 'paid') {
+            return back()->with('status', 'This bill is already paid.');
+        }
+
+        $data = $request->validate([
+            'message' => ['nullable', 'string', 'max:500'],
+        ]);
+
+        // Saved on the bill so it shows up in the tenant's notification bell.
+        $payment->update([
+            'reminder_message' => $data['message'] ?? 'Reminder: your rent of ₱'.number_format((float) $payment->amount, 2)
+                .' is due '.$payment->due_date->format('M d, Y').'.',
+            'reminder_sent_at' => now(),
+        ]);
+
         Log::info('Payment reminder sent', ['payment_id' => $payment->payment_id, 'tenant_id' => $payment->tenant_id]);
 
         return back()->with('status', 'Reminder sent.');

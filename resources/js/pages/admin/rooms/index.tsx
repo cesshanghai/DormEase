@@ -1,6 +1,6 @@
 import AdminLayout from '@/layouts/admin-layout';
 import { Head, Link, router, useForm } from '@inertiajs/react';
-import { Download, Pencil, Plus, Printer, QrCode, Search, Trash2, X } from 'lucide-react';
+import { BedDouble, Download, Pencil, Plus, Printer, QrCode, Search, Trash2, X } from 'lucide-react';
 import { QRCodeCanvas } from 'qrcode.react';
 import { FormEventHandler, useRef, useState } from 'react';
 
@@ -40,6 +40,19 @@ interface RoomsIndexProps {
     base_url?: string;
 }
 
+const initials = (name: string) =>
+    name
+        .split(/\s+/)
+        .filter(Boolean)
+        .slice(0, 2)
+        .map((w) => w[0]?.toUpperCase())
+        .join('');
+
+const bedLabels = (capacity: number) =>
+    Array.from({ length: Math.max(capacity, 0) }, (_, i) => (i < 26 ? String.fromCharCode(65 + i) : String(i + 1)));
+
+const sameBed = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+
 const statusStyle: Record<string, string> = {
     available: 'bg-emerald-50 text-emerald-600',
     occupied: 'bg-sky-50 text-sky-600',
@@ -52,6 +65,7 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
     const [showAdd, setShowAdd] = useState(false);
     const [qrRoom, setQrRoom] = useState<Room | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<Room | null>(null);
+    const [residentsRoom, setResidentsRoom] = useState<Room | null>(null);
 
     const applyFilters = (nextSearch: string, nextStatus: string) => {
         router.get(
@@ -148,17 +162,36 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
                                 <td className="px-5 py-4 text-neutral-600">{room.capacity} Person{room.capacity > 1 ? 's' : ''}</td>
                                 <td className="px-5 py-4 text-neutral-600">₱{Number(room.monthly_rate).toLocaleString()}</td>
                                 <td className="px-5 py-4 text-neutral-600">
-                                    {room.tenants.length > 0 ? (
-                                        <>
-                                            {room.tenants.slice(0, 2).map((t) => t.user.full_name).join(', ')}
-                                            {room.tenants.length > 2 && ` +${room.tenants.length - 2} more`}
-                                            <div className="text-xs text-neutral-400">
-                                                {room.tenants_count} of {room.capacity} beds occupied
+                                    <button
+                                        type="button"
+                                        onClick={() => setResidentsRoom(room)}
+                                        title="View residents"
+                                        className="block rounded-lg p-1 -m-1 text-left hover:bg-neutral-50"
+                                    >
+                                        {room.tenants.length > 0 ? (
+                                            <div className="flex items-center gap-1">
+                                                {room.tenants.slice(0, 3).map((t) => (
+                                                    <span
+                                                        key={t.tenant_id}
+                                                        title={t.user.full_name}
+                                                        className="flex h-7 w-7 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-[10px] font-semibold text-rose-500"
+                                                    >
+                                                        {initials(t.user.full_name)}
+                                                    </span>
+                                                ))}
+                                                {room.tenants.length > 3 && (
+                                                    <span className="rounded-full border border-rose-200 bg-rose-50 px-2 py-1 text-[10px] font-medium text-rose-500">
+                                                        +{room.tenants.length - 3} more
+                                                    </span>
+                                                )}
                                             </div>
-                                        </>
-                                    ) : (
-                                        <span className="text-neutral-400">No tenants</span>
-                                    )}
+                                        ) : (
+                                            <span className="text-neutral-400">No tenants</span>
+                                        )}
+                                        <div className="mt-1 text-xs text-neutral-400">
+                                            {room.tenants_count} of {room.capacity} beds occupied
+                                        </div>
+                                    </button>
                                 </td>
                                 <td className="px-5 py-4">
                                     <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle[room.status]}`}>
@@ -225,7 +258,67 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
             {showAdd && <AddRoomModal onClose={() => setShowAdd(false)} />}
             {qrRoom && <QrModal room={qrRoom} baseUrl={base_url} onClose={() => setQrRoom(null)} />}
             {deleteTarget && <DeleteRoomModal room={deleteTarget} onClose={() => setDeleteTarget(null)} />}
+            {residentsRoom && <ResidentsModal room={residentsRoom} onClose={() => setResidentsRoom(null)} />}
         </AdminLayout>
+    );
+}
+
+function ResidentsModal({ room, onClose }: { room: Room; onClose: () => void }) {
+    // One row per bed; residents without a matching bed are listed after.
+    const beds = bedLabels(room.capacity).map((label) => ({
+        label,
+        tenant: room.tenants.find((t) => t.bed_number && sameBed(t.bed_number, label)) ?? null,
+    }));
+    const unplaced = room.tenants.filter((t) => !beds.some((b) => b.tenant?.tenant_id === t.tenant_id));
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="relative bg-white rounded-2xl w-full max-w-sm p-5">
+                <button onClick={onClose} aria-label="Close" className="absolute top-4 right-4 text-neutral-400 hover:text-neutral-600">
+                    <X className="w-4 h-4" />
+                </button>
+
+                <h2 className="text-base font-semibold text-neutral-900">Room {room.room_number} — Residents</h2>
+                <p className="text-xs text-neutral-500 mt-0.5">
+                    {room.tenants_count} of {room.capacity} beds occupied
+                </p>
+
+                <div className="mt-4 max-h-80 space-y-2 overflow-y-auto">
+                    {[...beds.filter((b) => b.tenant), ...unplaced.map((t) => ({ label: '', tenant: t })), ...beds.filter((b) => !b.tenant)].map((b, i) =>
+                        b.tenant ? (
+                            <div key={`t-${b.tenant.tenant_id}`} className="flex items-center gap-3 rounded-lg border border-neutral-100 bg-neutral-50 px-3 py-2.5">
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-rose-200 bg-rose-50 text-xs font-semibold text-rose-500">
+                                    {initials(b.tenant.user.full_name)}
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <p className="truncate text-sm font-medium text-neutral-900">{b.tenant.user.full_name}</p>
+                                    <p className="text-xs text-neutral-500">{b.label ? `Bed ${b.label}` : 'No bed assigned'}</p>
+                                </div>
+                                <span className="rounded-full bg-emerald-50 px-2.5 py-1 text-[10px] font-medium text-emerald-600">Occupied</span>
+                            </div>
+                        ) : (
+                            <div key={`b-${i}`} className="flex items-center gap-3 rounded-lg border border-neutral-100 bg-neutral-50 px-3 py-2.5">
+                                <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-dashed border-neutral-300 text-neutral-400">
+                                    <BedDouble className="h-4 w-4" />
+                                </span>
+                                <div className="min-w-0 flex-1">
+                                    <p className="text-sm font-medium text-neutral-700">Unassigned</p>
+                                    <p className="text-xs text-neutral-500">Bed {b.label}</p>
+                                </div>
+                                <span className="rounded-full bg-neutral-200 px-2.5 py-1 text-[10px] font-medium text-neutral-600">Available</span>
+                            </div>
+                        ),
+                    )}
+                </div>
+
+                <button
+                    onClick={onClose}
+                    className="mt-4 w-full rounded-lg border border-neutral-300 py-2.5 text-sm text-neutral-700 hover:bg-neutral-50"
+                >
+                    Close
+                </button>
+            </div>
+        </div>
     );
 }
 

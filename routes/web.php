@@ -86,6 +86,9 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('payments', [PaymentController::class, 'index'])
             ->name('payments');
 
+        Route::post('payments/generate', [PaymentController::class, 'generateBilling'])
+            ->name('payments.generate');
+
         Route::post('payments', [PaymentController::class, 'store'])
             ->name('payments.store');
 
