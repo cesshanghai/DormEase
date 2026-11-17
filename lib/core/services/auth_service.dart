@@ -1,0 +1,56 @@
+import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:firebase_auth/firebase_auth.dart';
+import 'package:firebase_core/firebase_core.dart';
+
+class AuthService {
+  static final FirebaseAuth _auth = FirebaseAuth.instance;
+
+  /// Firebase Auth needs an email. A plain username becomes username@dormease.app;
+  /// anything that already contains "@" is used as the email.
+  static String emailFor(String loginId) {
+    final u = loginId.trim().toLowerCase();
+    return u.contains('@') ? u : '$u@dormease.app';
+  }
+
+  static Future<void> signIn(String loginId, String password) async {
+    await _auth.signInWithEmailAndPassword(email: emailFor(loginId), password: password);
+  }
+
+  static Future<void> signOut() => _auth.signOut();
+
+  /// First-login password change (temporary password -> permanent).
+  static Future<void> changePassword(String newPassword) async {
+    final user = _auth.currentUser!;
+    await user.updatePassword(newPassword);
+    await FirebaseFirestore.instance.collection('users').doc(user.uid).update({'mustChangePassword': false});
+  }
+
+  /// Settings page: confirm the current password, then set a new one.
+  static Future<void> changePasswordWithCurrent(String current, String next) async {
+    final user = _auth.currentUser!;
+    final cred = EmailAuthProvider.credential(email: user.email!, password: current);
+    await user.reauthenticateWithCredential(cred);
+    await user.updatePassword(next);
+  }
+
+  /// Only works for residents who have a real email address.
+  static Future<void> sendResetEmail(String loginId) => _auth.sendPasswordResetEmail(email: emailFor(loginId));
+
+  /// Creates a login for a new resident WITHOUT signing the admin out:
+  /// the account is created on a temporary second Firebase app instance.
+  static Future<String> createLogin(String loginId, String password) async {
+    final secondary = await Firebase.initializeApp(
+      name: 'secondary-${DateTime.now().millisecondsSinceEpoch}',
+      options: Firebase.app().options,
+    );
+    try {
+      final auth = FirebaseAuth.instanceFor(app: secondary);
+      final cred = await auth.createUserWithEmailAndPassword(email: emailFor(loginId), password: password);
+      final uid = cred.user!.uid;
+      await auth.signOut();
+      return uid;
+    } finally {
+      await secondary.delete();
+    }
+  }
+}

@@ -1,0 +1,48 @@
+{
+  "functions": [
+    {
+      "source": "functions",
+      "codebase": "default",
+      "ignore": [
+        "node_modules",
+        ".git",
+        "firebase-debug.log",
+        "firebase-debug.*.log"
+      ]
+    }
+  ],
+  "firestore": {
+    "rules": "firestore.rules"
+  },
+  "hosting": {
+    "public": "build/web",
+    "ignore": ["firebase.json", "**/.*", "**/node_modules/**"],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  },
+  "flutter": {
+    "platforms": {
+      "android": {
+        "default": {
+          "projectId": "dormease-1e968",
+          "appId": "1:480125179885:android:1d7478bd9078b222d1b9e4",
+          "fileOutput": "android/app/google-services.json"
+        }
+      },
+      "dart": {
+        "lib/firebase_options.dart": {
+          "projectId": "dormease-1e968",
+          "configurations": {
+            "android": "1:480125179885:android:1d7478bd9078b222d1b9e4",
+            "web": "1:480125179885:web:e0bd5215612c2bc5d1b9e4",
+            "windows": "1:480125179885:web:e0bd5215612c2bc5d1b9e4"
+          }
+        }
+      }
+    }
+  }
+}

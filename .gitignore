@@ -1,0 +1,35 @@
+
+# Flutter / Dart
+.dart_tool/
+.packages
+.pub/
+build/
+.flutter-plugins
+.flutter-plugins-dependencies
+
+# IDE
+.idea/
+*.iml
+
+# Firebase local cache
+.firebase/
+
+# Firebase configuration
+android/app/google-services.json
+ios/Runner/GoogleService-Info.plist
+
+# Environment secrets
+.env
+.env.*
+!.env.example
+
+# Node.js
+node_modules/
+functions/node_modules/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Kotlin / Gradle generated files
+.kotlin/
