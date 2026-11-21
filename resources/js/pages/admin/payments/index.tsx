@@ -7,6 +7,7 @@ import {
     CalendarPlus,
     Check,
     CheckCircle2,
+    Droplets,
     FileText,
     Pencil,
     Plus,
@@ -20,8 +21,26 @@ import {
     Upload,
     X,
     XCircle,
+    Zap,
 } from 'lucide-react';
 import { FormEventHandler, ReactNode, useEffect, useState } from 'react';
+
+type PayType = 'rent' | 'electricity' | 'water';
+
+interface UtilityBill {
+    payment_id: number;
+    tenant_id: number;
+    type: PayType;
+    description: string | null;
+    amount: string;
+    due_date: string;
+}
+
+interface UtilityRoom {
+    room_id: number;
+    room_number: string;
+    residents: number;
+}
 
 interface TenantOption {
     tenant_id: number;
@@ -33,6 +52,8 @@ interface TenantOption {
 interface Payment {
     payment_id: number;
     tenant_id: number;
+    type?: PayType;
+    description?: string | null;
     amount: string;
     late_fee?: string | null;
     due_date: string;
@@ -65,6 +86,9 @@ interface Props {
     payments: { data: Payment[]; total: number; links: { url: string | null; label: string; active: boolean }[] };
     tenants: TenantOption[];
     unpaid?: UnpaidTenant[] | Record<string, UnpaidTenant>;
+    utilityBills?: UtilityBill[];
+    utilityRooms?: UtilityRoom[];
+    activeResidents?: number;
     filters: { search?: string; status?: string; month?: string };
     currentMonth: string;
     summary: {
@@ -87,6 +111,36 @@ const statusStyle: Record<string, string> = {
     pending: 'bg-amber-50 text-amber-600',
     overdue: 'bg-rose-50 text-rose-600',
     rejected: 'bg-neutral-100 text-neutral-500',
+};
+
+/** Same rule as App\Support\Billing::lateFee(): grace until the 5th, then 100 (up to 15 days), then 150. */
+const GRACE_DAYS = 5;
+const lateFeeFor = (daysLate: number) => (daysLate <= GRACE_DAYS ? 0 : daysLate <= 15 ? 100 : 150);
+const graceEndLabel = (due: string) => {
+    const d = new Date(due);
+    d.setUTCDate(d.getUTCDate() + GRACE_DAYS);
+    return d.toLocaleDateString('en-US', { month: 'short', day: 'numeric', timeZone: 'UTC' });
+};
+
+const TYPE_LABEL: Record<PayType, string> = { rent: 'Rent', electricity: 'Electricity', water: 'Water' };
+const TYPE_STYLE: Record<PayType, string> = {
+    rent: 'bg-neutral-100 text-neutral-500',
+    electricity: 'bg-amber-50 text-amber-600',
+    water: 'bg-sky-50 text-sky-600',
+};
+
+/** Same rule as App\Support\Billing::utilityLateFee(): +50 after the 15th, +50 more after the 30th. */
+const utcDay = (d: string) => {
+    const [y, m, day] = d.slice(0, 10).split('-').map(Number);
+    return Date.UTC(y, m - 1, day);
+};
+const utilityLateFee = (due: string, paid: string) => {
+    const [y, m] = due.slice(0, 10).split('-').map(Number);
+    const dim = new Date(Date.UTC(y, m, 0)).getUTCDate();
+    const first = Math.max(utcDay(due), Date.UTC(y, m - 1, 15));
+    const second = Math.max(utcDay(due), Date.UTC(y, m - 1, Math.min(30, dim)));
+    const p = utcDay(paid);
+    return (p > first ? 50 : 0) + (p > second ? 50 : 0);
 };
 
 const money = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
@@ -114,13 +168,14 @@ type ModalState =
     | { type: 'reject'; payment: Payment }
     | { type: 'verify'; payment: Payment }
     | { type: 'generate' }
+    | { type: 'utility' }
     | { type: 'proof'; payment: Payment }
     | { type: 'edit'; payment: Payment }
     | { type: 'delete'; payment: Payment }
     | { type: 'receipt'; payment: Payment }
     | null;
 
-export default function PaymentsIndex({ payments, tenants, unpaid, filters, currentMonth, summary, authorizedSignature, status }: Props) {
+export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills = [], utilityRooms = [], activeResidents = 0, filters, currentMonth, summary, authorizedSignature, status }: Props) {
     const [search, setSearch] = useState(filters.search ?? '');
     const [statusFilter, setStatusFilter] = useState(filters.status ?? 'all');
     const [month, setMonth] = useState(currentMonth);
@@ -223,6 +278,12 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
                         className="flex items-center gap-1.5 rounded-lg bg-[#862846] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#6f1f3a] disabled:opacity-50"
                     >
                         <CalendarPlus className="h-4 w-4" /> Generate Billing
+                    </button>
+                    <button
+                        onClick={() => setModal({ type: 'utility' })}
+                        className="flex items-center gap-1.5 rounded-lg border border-[#862846] bg-white px-4 py-2.5 text-sm font-medium text-[#862846] hover:bg-rose-50"
+                    >
+                        <Zap className="h-4 w-4" /> Utility Bill
                     </button>
                 </div>
             </div>
@@ -392,6 +453,11 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
                                                 <div>
                                                     <p className="font-medium text-neutral-900">{p.tenant.user.full_name}</p>
                                                     <p className="text-xs text-neutral-400">{p.tenant.user.contact_number ?? '—'}</p>
+                                                    {p.type && p.type !== 'rent' && (
+                                                        <span className={`mt-0.5 inline-block rounded-full px-2 py-0.5 text-[10px] ${TYPE_STYLE[p.type]}`}>
+                                                            {p.description ?? TYPE_LABEL[p.type]}
+                                                        </span>
+                                                    )}
                                                 </div>
                                             </div>
                                         </td>
@@ -537,6 +603,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
                 <PaymentFormModal
                     mode="record"
                     tenants={tenants}
+                    utilityBills={utilityBills}
                     presetTenantId={modal.tenantId}
                     presetDueDate={modal.dueDate}
                     onClose={() => setModal(null)}
@@ -546,6 +613,9 @@ export default function PaymentsIndex({ payments, tenants, unpaid, filters, curr
             {modal?.type === 'remind' && <ReminderModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'reject' && <RejectModal payment={modal.payment} onClose={() => setModal(null)} />}
             {modal?.type === 'verify' && <VerifyModal payment={modal.payment} onClose={() => setModal(null)} />}
+            {modal?.type === 'utility' && (
+                <UtilityBillModal rooms={utilityRooms} activeResidents={activeResidents} result={status ?? null} onClose={() => setModal(null)} />
+            )}
             {modal?.type === 'generate' && (
                 <GenerateBillingModal month={billMonth} dueDate={billDue} result={status ?? null} onClose={() => setModal(null)} />
             )}
@@ -662,12 +732,14 @@ function PaymentFormModal({
     mode,
     tenants = [],
     payment,
+    utilityBills = [],
     presetTenantId,
     presetDueDate,
     onClose,
 }: {
     mode: 'record' | 'edit';
     tenants?: TenantOption[];
+    utilityBills?: UtilityBill[];
     payment?: Payment;
     presetTenantId?: string;
     presetDueDate?: string;
@@ -678,13 +750,13 @@ function PaymentFormModal({
     const firstOfMonth = today.slice(0, 8) + '01';
 
     const form = useForm({
+        type: 'rent' as PayType,
         tenant_id: presetTenantId ?? '',
         address: tenants.find((t) => String(t.tenant_id) === presetTenantId)?.address ?? '',
         amount: payment?.amount ?? '',
         payment_date: payment?.payment_date?.slice(0, 10) ?? today,
         due_date: payment?.due_date?.slice(0, 10) ?? presetDueDate ?? firstOfMonth,
         payment_method: payment?.payment_method ?? 'Cash',
-        late_fee: '',
         receipt: null as File | null,
         status: (payment ? (payment.status === 'overdue' || payment.status === 'rejected' ? 'pending' : payment.status) : 'paid') as Payment['status'],
         notes: payment?.notes ?? '',
@@ -700,7 +772,15 @@ function PaymentFormModal({
     const isLate = daysLate > 0;
     const afterStatus: 'paid' | 'pending' = data.status === 'paid' ? 'paid' : 'pending';
     const editLate = isEdit && payment ? daysPaidLate(data.payment_date, payment.due_date) : 0;
-    const total = (Number(data.amount) || 0) + (isLate ? Number(data.late_fee) || 0 : 0);
+    const autoLateFee = data.type === 'rent' ? lateFeeFor(daysLate) : utilityLateFee(data.due_date, data.payment_date);
+    const utilityBill = data.type === 'rent' ? undefined : utilityBills.find((b) => String(b.tenant_id) === data.tenant_id && b.type === data.type);
+
+    // Electricity / water: fill the amount and due date from the tenant's unpaid bill.
+    const applyUtility = (type: PayType, tenantId: string) => {
+        const bill = type === 'rent' ? undefined : utilityBills.find((b) => String(b.tenant_id) === tenantId && b.type === type);
+        return bill ? { amount: bill.amount, due_date: bill.due_date.slice(0, 10) } : {};
+    };
+    const total = (Number(data.amount) || 0) + autoLateFee;
 
     const submit: FormEventHandler = (e) => {
         e.preventDefault();
@@ -718,13 +798,13 @@ function PaymentFormModal({
         }
 
         form.transform((d) => ({
+            type: d.type,
             tenant_id: d.tenant_id,
             address: d.address,
             amount: d.amount,
             payment_date: d.payment_date,
             due_date: d.due_date,
             payment_method: d.payment_method,
-            late_fee: isLate ? d.late_fee : '',
             receipt: d.receipt,
             notes: d.notes,
         }));
@@ -738,7 +818,7 @@ function PaymentFormModal({
             subtitle={
                 isEdit
                     ? 'Update the details of this payment. The ledger changes immediately.'
-                    : 'For rent received in person, including late or overdue payments.'
+                    : 'For rent, electricity or water received in person, including late or overdue payments.'
             }
             onClose={onClose}
             footer={
@@ -808,7 +888,7 @@ function PaymentFormModal({
                                             value={data.tenant_id}
                                             onChange={(e) => {
                                                 const t = tenants.find((x) => String(x.tenant_id) === e.target.value);
-                                                setData({ ...data, tenant_id: e.target.value, address: t?.address ?? '' });
+                                                setData({ ...data, tenant_id: e.target.value, address: t?.address ?? '', ...applyUtility(data.type, e.target.value) });
                                             }}
                                             className={inputCls}
                                         >
@@ -835,6 +915,32 @@ function PaymentFormModal({
                 {/* 2. Payment */}
                 <section>
                     <SectionTitle>Payment</SectionTitle>
+                    {!isEdit && (
+                        <div className="mb-3">
+                            <Field label="Payment for">
+                                <div className="grid grid-cols-3 gap-1 rounded-lg bg-neutral-100 p-1">
+                                    {(['rent', 'electricity', 'water'] as PayType[]).map((t) => (
+                                        <button
+                                            key={t}
+                                            type="button"
+                                            onClick={() => setData({ ...data, type: t, ...(t === 'rent' ? {} : applyUtility(t, data.tenant_id)) })}
+                                            className={`rounded-md py-1.5 text-sm transition ${
+                                                data.type === t ? 'bg-white font-medium text-[#862846] shadow-sm' : 'text-neutral-500 hover:text-neutral-700'
+                                            }`}
+                                        >
+                                            {TYPE_LABEL[t]}
+                                        </button>
+                                    ))}
+                                </div>
+                            </Field>
+                            {data.type !== 'rent' && data.tenant_id && !utilityBill && (
+                                <p className="mt-1.5 text-xs text-rose-600">
+                                    No unpaid {data.type} bill for this resident. Use “Utility Bill” to generate it first.
+                                </p>
+                            )}
+                            {utilityBill?.description && <p className="mt-1.5 text-xs text-neutral-500">{utilityBill.description}</p>}
+                        </div>
+                    )}
                     <div className="grid grid-cols-2 gap-3">
                         <Field label={isEdit ? 'Amount (₱)' : 'Amount (₱) *'} error={errors.amount}>
                             <input
@@ -866,21 +972,27 @@ function PaymentFormModal({
 
                     {isLate && (
                         <div className="mt-3 rounded-lg border border-amber-200 bg-amber-50 p-3">
-                            <p className="mb-2 flex items-center gap-1.5 text-xs font-medium text-amber-700">
+                            <p className="flex items-center gap-1.5 text-xs font-medium text-amber-700">
                                 <AlertTriangle className="h-3.5 w-3.5" />
-                                {daysLate} day{daysLate > 1 ? 's' : ''} past due. Add a penalty if it applies.
+                                {daysLate} day{daysLate > 1 ? 's' : ''} past due
                             </p>
-                            <Field label="Late fee / penalty (₱), optional" error={errors.late_fee}>
-                                <input
-                                    type="number"
-                                    step="0.01"
-                                    min="0"
-                                    value={data.late_fee}
-                                    onChange={(e) => setData('late_fee', e.target.value)}
-                                    placeholder="0.00"
-                                    className={inputCls}
-                                />
-                            </Field>
+                            <div className="mt-2 flex items-center justify-between text-sm">
+                                <span className="text-amber-800">Late fee (automatic)</span>
+                                <span className="font-semibold text-amber-800">{money(autoLateFee)}</span>
+                            </div>
+                            <p className="mt-1 text-[11px] text-amber-700">
+                                {data.type !== 'rent'
+                                    ? autoLateFee === 0
+                                        ? 'No penalty yet (the first ₱50 applies after the 15th).'
+                                        : autoLateFee === 50
+                                          ? '₱50 penalty (not paid by the 15th).'
+                                          : '₱50 + ₱50 cutoff penalty (not paid by the 30th).'
+                                    : autoLateFee === 0
+                                      ? `Within the grace period (until ${graceEndLabel(data.due_date)}). No penalty.`
+                                      : autoLateFee === 100
+                                        ? `₱100 penalty (paid after the grace period, until ${graceEndLabel(data.due_date)}).`
+                                        : '₱100 penalty + ₱50 cutoff penalty (more than 15 days after the due date).'}
+                            </p>
                         </div>
                     )}
 
@@ -942,7 +1054,7 @@ function ReminderModal({ payment, onClose }: { payment: Payment; onClose: () => 
     const [processing, setProcessing] = useState(false);
 
     const isLate = new Date(payment.due_date.slice(0, 10)) < new Date(new Date().toLocaleDateString('en-CA'));
-    const message = `Hi ${payment.tenant.user.full_name.split(' ')[0]}, this is a friendly reminder that your rent of ${money(Number(payment.amount))} for Room ${payment.tenant.room?.room_number ?? '—'} ${isLate ? 'is now overdue' : 'is due'}. Please settle on or before ${fmtDate(payment.due_date)}, or upload your proof of payment through the app.`;
+    const message = `Hi ${payment.tenant.user.full_name.split(' ')[0]}, this is a friendly reminder that your ${payment.type === 'electricity' ? 'electricity bill' : payment.type === 'water' ? 'water bill' : 'rent'} of ${money(Number(payment.amount))} for Room ${payment.tenant.room?.room_number ?? '—'} ${isLate ? 'is now overdue' : 'is due'}. Please settle on or before ${fmtDate(payment.due_date)}, or upload your proof of payment through the app.`;
 
     const send = () => {
         router.post(`/admin/payments/${payment.payment_id}/remind`, { message }, {
@@ -1080,6 +1192,150 @@ function RejectModal({ payment, onClose }: { payment: Payment; onClose: () => vo
 }
 
 /* ---------------- Confirm Payment Verification ---------------- */
+
+function UtilityBillModal({
+    rooms,
+    activeResidents,
+    result,
+    onClose,
+}: {
+    rooms: UtilityRoom[];
+    activeResidents: number;
+    result: string | null;
+    onClose: () => void;
+}) {
+    const today = new Date().toLocaleDateString('en-CA');
+    const [type, setType] = useState<'electricity' | 'water'>('electricity');
+    const [roomId, setRoomId] = useState('');
+    const [billingDate, setBillingDate] = useState(today);
+    const [total, setTotal] = useState('');
+    const [errors, setErrors] = useState<Record<string, string>>({});
+    const [processing, setProcessing] = useState(false);
+    const [done, setDone] = useState(false);
+
+    const residents = type === 'water' ? activeResidents : (rooms.find((r) => String(r.room_id) === roomId)?.residents ?? 0);
+    const amount = Number(total) || 0;
+    const share = residents > 0 ? Math.floor((amount / residents) * 100) / 100 : 0;
+    const dueDate = (() => {
+        const d = new Date(billingDate);
+        d.setUTCDate(d.getUTCDate() + 7);
+        return Number.isNaN(d.getTime()) ? '' : d.toISOString().slice(0, 10);
+    })();
+
+    const generate = () =>
+        router.post(
+            '/admin/payments/utilities',
+            { type, billing_date: billingDate, total_amount: total, room_id: type === 'electricity' ? roomId : null },
+            {
+                preserveScroll: true,
+                onStart: () => {
+                    setProcessing(true);
+                    setErrors({});
+                },
+                onFinish: () => setProcessing(false),
+                onError: (e) => setErrors(e as Record<string, string>),
+                onSuccess: () => setDone(true),
+            },
+        );
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl w-full max-w-md p-6 max-h-[90vh] overflow-y-auto">
+                {done ? (
+                    <div className="text-center">
+                        <div className="w-14 h-14 rounded-full bg-emerald-500 text-white flex items-center justify-center mx-auto mb-4">
+                            <Check className="w-6 h-6" />
+                        </div>
+                        <h2 className="text-base font-semibold text-neutral-900 mb-2">Utility Bill Generated</h2>
+                        <p className="text-sm text-neutral-500 mb-5">{result}</p>
+                        <button onClick={onClose} className="w-full py-2.5 rounded-lg text-white text-sm font-medium" style={{ background: 'linear-gradient(90deg, #e8557a 0%, #862846 100%)' }}>
+                            Done
+                        </button>
+                    </div>
+                ) : (
+                    <>
+                        <h2 className="text-base font-semibold text-neutral-900">Generate Utility Bill</h2>
+                        <p className="text-sm text-neutral-500 mt-1 mb-4">
+                            Electricity is split between the residents of the room. Water is split between all Active residents.
+                        </p>
+
+                        <div className="grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 mb-4">
+                            {(['electricity', 'water'] as const).map((t) => (
+                                <button
+                                    key={t}
+                                    type="button"
+                                    onClick={() => setType(t)}
+                                    className={`flex items-center justify-center gap-1.5 rounded-md py-1.5 text-sm transition ${
+                                        type === t ? 'bg-white font-medium text-[#862846] shadow-sm' : 'text-neutral-500'
+                                    }`}
+                                >
+                                    {t === 'electricity' ? <Zap className="h-4 w-4" /> : <Droplets className="h-4 w-4" />} {TYPE_LABEL[t]}
+                                </button>
+                            ))}
+                        </div>
+
+                        <div className="space-y-3">
+                            {type === 'electricity' && (
+                                <Field label="Room (submeter) *" error={errors.room_id}>
+                                    <select value={roomId} onChange={(e) => setRoomId(e.target.value)} className={inputCls}>
+                                        <option value="">Select room</option>
+                                        {rooms.map((r) => (
+                                            <option key={r.room_id} value={r.room_id} disabled={r.residents === 0}>
+                                                {r.room_number} · {r.residents} resident{r.residents === 1 ? '' : 's'}
+                                            </option>
+                                        ))}
+                                    </select>
+                                </Field>
+                            )}
+                            <div className="grid grid-cols-2 gap-3">
+                                <Field label="Total bill (₱) *" error={errors.total_amount}>
+                                    <input type="number" min="0" step="0.01" value={total} onChange={(e) => setTotal(e.target.value)} placeholder="0.00" className={inputCls} />
+                                </Field>
+                                <Field label="Billing date *" error={errors.billing_date}>
+                                    <input type="date" value={billingDate} onChange={(e) => setBillingDate(e.target.value)} className={inputCls} />
+                                </Field>
+                            </div>
+                        </div>
+
+                        <div className="mt-4 rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm space-y-1.5">
+                            <div className="flex justify-between">
+                                <span className="text-neutral-500">Split between</span>
+                                <span className="text-neutral-800">{residents} resident{residents === 1 ? '' : 's'}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-neutral-500">Each pays</span>
+                                <span className="font-semibold text-[#862846]">{money(share)}</span>
+                            </div>
+                            <div className="flex justify-between">
+                                <span className="text-neutral-500">Due date (7 days after billing)</span>
+                                <span className="text-neutral-800">{dueDate ? fmtDate(dueDate) : '—'}</span>
+                            </div>
+                        </div>
+
+                        <div className="mt-4 flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-100 p-3 text-xs text-amber-700">
+                            <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
+                            Late penalty: ₱50 if not paid by the 15th, ₱50 more if not paid by the 30th. It is added automatically when you record the payment.
+                        </div>
+
+                        <div className="mt-5 flex gap-3">
+                            <button onClick={onClose} className="flex-1 py-2.5 rounded-lg bg-neutral-100 text-sm font-medium text-neutral-700 hover:bg-neutral-200">
+                                Cancel
+                            </button>
+                            <button
+                                onClick={generate}
+                                disabled={processing || !total || (type === 'electricity' && !roomId) || residents === 0}
+                                className="flex-1 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-50"
+                                style={{ background: 'linear-gradient(90deg, #e8557a 0%, #862846 100%)' }}
+                            >
+                                {processing ? 'Generating...' : 'Generate'}
+                            </button>
+                        </div>
+                    </>
+                )}
+            </div>
+        </div>
+    );
+}
 
 function GenerateBillingModal({
     month,

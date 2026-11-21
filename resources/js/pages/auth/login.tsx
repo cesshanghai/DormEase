@@ -1,8 +1,9 @@
 import FrontDeskChat from '@/components/front-desk-chat';
 import InputError from '@/components/input-error';
 import { type FormDataConvertible } from '@inertiajs/core';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import {
+    ArrowLeft,
     ArrowRight,
     Bell,
     Building2,
@@ -113,6 +114,15 @@ export default function Login({ status, room, redirecting }: Props) {
 
                     {/* Content */}
                     <div className="px-5 md:px-0 pt-7 md:pt-0 pb-8 md:pb-0">
+                        {room && (
+                            <Link
+                                href={`/portal/room/${room.id}`}
+                                className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-[#9d234d] hover:underline"
+                            >
+                                <ArrowLeft className="w-4 h-4" /> Back to {room.name}
+                            </Link>
+                        )}
+
                         {room && (
                             <div
                                 className="rounded-2xl py-5 text-center text-white font-semibold mb-6"

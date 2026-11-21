@@ -47,6 +47,28 @@ class DashboardController extends Controller
         $overdueTotal = (float) $noProof((clone $monthlyPayments)->whereIn('status', $unpaidStatuses))->where('due_date', '<', today())->sum('amount');
         $dueTotal = (float) $noProof((clone $monthlyPayments)->whereIn('status', $unpaidStatuses))->where('due_date', '>=', today())->sum('amount');
 
+        // Last 6 months of billed vs collected (grouped in PHP so it works on SQLite and MySQL).
+        $trendStart = Carbon::now()->startOfMonth()->subMonths(5);
+        $trendRows = Payment::whereBetween('due_date', [$trendStart, $endOfMonth])
+            ->get(['amount', 'due_date', 'status']);
+
+        $trend = [];
+        for ($i = 0; $i < 6; $i++) {
+            $month = $trendStart->copy()->addMonths($i);
+            $rows = $trendRows->filter(fn ($p) => $p->due_date->format('Y-m') === $month->format('Y-m'));
+
+            $trend[] = [
+                'label' => $month->format('M'),
+                'billed' => (float) $rows->sum('amount'),
+                'collected' => (float) $rows->whereIn('status', $paidStatuses)->sum('amount'),
+            ];
+        }
+
+        // Skip leading months that have no billing yet, so the line starts where the data starts.
+        while (count($trend) > 1 && $trend[0]['billed'] == 0) {
+            array_shift($trend);
+        }
+
         return Inertia::render('admin/dashboard', [
             'stats' => [
                 'rooms_occupied' => $occupiedRooms,
@@ -66,6 +88,7 @@ class DashboardController extends Controller
                 'due' => $dueTotal,
                 'overdue' => $overdueTotal,
             ],
+            'trend' => $trend,
         ]);
     }
 }

@@ -1,3 +1,6 @@
+import AiInsights from '@/components/ai-insights';
+import BillingDonut from '@/components/billing-donut';
+import BillingTrend, { type TrendPoint } from '@/components/billing-trend';
 import AdminLayout from '@/layouts/admin-layout';
 import { Head, Link } from '@inertiajs/react';
 import {
@@ -33,6 +36,7 @@ interface DashboardProps {
         due: number;
         overdue: number;
     };
+    trend: TrendPoint[];
 }
 
 interface ActivityItem {
@@ -65,7 +69,7 @@ const activityStyle = {
     checkin: { icon: DoorOpen, tone: 'bg-sky-50 text-sky-600', badge: 'bg-sky-50 text-sky-600' },
 };
 
-export default function AdminDashboard({ stats, billing }: DashboardProps) {
+export default function AdminDashboard({ stats, billing, trend }: DashboardProps) {
     const pct = (n: number) => (billing.target > 0 ? Math.round((n / billing.target) * 100) : 0);
 
     return (
@@ -119,7 +123,7 @@ export default function AdminDashboard({ stats, billing }: DashboardProps) {
                     icon={<Users className="w-4 h-4" />}
                     label="Rooms Occupied"
                     value={`${stats.rooms_occupied} / ${stats.rooms_total}`}
-                    sub={`${stats.rooms_total - stats.rooms_occupied} suites currently open`}
+                    sub={`${stats.rooms_total - stats.rooms_occupied} ${stats.rooms_total - stats.rooms_occupied === 1 ? 'room' : 'rooms'} currently open`}
                     tone="emerald"
                     badge={stats.rooms_total > 0 ? `${Math.round((stats.rooms_occupied / stats.rooms_total) * 100)}% Occupied` : undefined}
                 />
@@ -149,6 +153,8 @@ export default function AdminDashboard({ stats, billing }: DashboardProps) {
                 />
             </div>
 
+            <AiInsights />
+
             {/* Billing overview */}
             <div className="bg-white rounded-2xl border border-neutral-200 p-6 mb-6">
                 <div className="flex items-center justify-between mb-1">
@@ -162,25 +168,34 @@ export default function AdminDashboard({ stats, billing }: DashboardProps) {
                 </div>
                 <p className="text-sm text-neutral-500 mb-5">Tracking for current billing cycle</p>
 
-                <div className="flex items-center justify-between text-sm mb-2">
+                <div className="flex items-center justify-between text-sm mb-6">
                     <span className="text-neutral-600">Total Billable Target: {peso(billing.target)}</span>
-                    <span className="text-emerald-600 font-medium">
-                        {pct(billing.paid)}% On-Track / Settled
-                    </span>
+                    {billing.overdue > 0 ? (
+                        <span className="text-rose-600 font-medium">{peso(billing.overdue)} overdue</span>
+                    ) : (
+                        <span className="text-emerald-600 font-medium">{pct(billing.paid)}% Collected</span>
+                    )}
                 </div>
 
-                <div className="w-full h-2.5 rounded-full bg-neutral-100 overflow-hidden flex mb-6">
-                    <div className="bg-emerald-500 h-full" style={{ width: `${pct(billing.paid)}%` }} />
-                    <div className="bg-sky-400 h-full" style={{ width: `${pct(billing.awaiting)}%` }} />
-                    <div className="bg-amber-400 h-full" style={{ width: `${pct(billing.due)}%` }} />
-                    <div className="bg-rose-500 h-full" style={{ width: `${pct(billing.overdue)}%` }} />
-                </div>
+                <div className="grid grid-cols-1 xl:grid-cols-2 gap-8 xl:gap-10">
+                    <div>
+                        <p className="text-xs text-neutral-400 uppercase tracking-wide mb-3">This month</p>
+                        <BillingDonut
+                            target={billing.target}
+                            format={peso}
+                            segments={[
+                                { key: 'paid', label: 'Paid', value: billing.paid, color: '#10b981', dot: 'bg-emerald-500' },
+                                { key: 'awaiting', label: 'Awaiting verification', value: billing.awaiting, color: '#38bdf8', dot: 'bg-sky-400' },
+                                { key: 'due', label: 'Due', value: billing.due, color: '#fbbf24', dot: 'bg-amber-400' },
+                                { key: 'overdue', label: 'Overdue', value: billing.overdue, color: '#f43f5e', dot: 'bg-rose-500' },
+                            ]}
+                        />
+                    </div>
 
-                <div className="grid grid-cols-2 md:grid-cols-4 gap-4 text-sm">
-                    <LegendItem color="bg-emerald-500" label={`Paid (${pct(billing.paid)}%)`} amount={peso(billing.paid)} />
-                    <LegendItem color="bg-sky-400" label={`Awaiting verification (${pct(billing.awaiting)}%)`} amount={peso(billing.awaiting)} />
-                    <LegendItem color="bg-amber-400" label={`Due (${pct(billing.due)}%)`} amount={peso(billing.due)} />
-                    <LegendItem color="bg-rose-500" label={`Overdue (${pct(billing.overdue)}%)`} amount={peso(billing.overdue)} />
+                    <div className="xl:border-l xl:border-neutral-100 xl:pl-10">
+                        <p className="text-xs text-neutral-400 uppercase tracking-wide mb-3">Collection trend</p>
+                        <BillingTrend data={trend} format={peso} />
+                    </div>
                 </div>
             </div>
 
@@ -304,18 +319,6 @@ function StatCard({
             <p className="text-2xl font-semibold text-neutral-900">{value}</p>
             <p className="text-xs text-neutral-400 uppercase tracking-wide mt-1">{label}</p>
             <p className="text-xs text-neutral-500 mt-1">{sub}</p>
-        </div>
-    );
-}
-
-function LegendItem({ color, label, amount }: { color: string; label: string; amount: string }) {
-    return (
-        <div className="flex items-center gap-2">
-            <span className={`w-2.5 h-2.5 rounded-full ${color}`} />
-            <div>
-                <p className="text-neutral-500 text-xs">{label}</p>
-                <p className="font-medium text-neutral-900">{amount}</p>
-            </div>
         </div>
     );
 }

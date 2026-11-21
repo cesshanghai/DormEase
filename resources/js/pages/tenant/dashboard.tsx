@@ -49,7 +49,19 @@ interface TenantPayment {
     reminder_sent_at?: string | null;
 }
 
+interface UtilityBill {
+    payment_id: number;
+    type: 'electricity' | 'water';
+    description: string | null;
+    amount: number;
+    late_fee: number;
+    status: string;
+    due_date: string;
+    payment_date: string | null;
+}
+
 interface Props {
+    utilities?: UtilityBill[];
     room?: { number: string; bed: string; occupied: number; capacity: number } | null;
     rent?: { amount: number; status: 'pending' | 'review' | 'paid' } | null;
     payment?: TenantPayment | null;
@@ -294,6 +306,7 @@ export default function Dashboard({
     rent = null,
     payment = null,
     payments = [],
+    utilities = [],
     canUpload = false,
     address = null,
     announcements = [],
@@ -562,6 +575,46 @@ export default function Dashboard({
                             )}
                         </section>
                     </div>
+
+                    {/* Electricity & water bills */}
+                    {utilities.length > 0 && (
+                        <section className="rounded-2xl border border-neutral-200 bg-white p-4">
+                            <div className="mb-3 flex items-center justify-between">
+                                <h2 className="text-sm font-semibold text-neutral-900">Electricity &amp; Water</h2>
+                                <span className="text-[11px] text-neutral-400">Pay at the front desk</span>
+                            </div>
+                            <ul className="divide-y divide-neutral-100">
+                                {utilities.map((u) => {
+                                    const paid = u.status === 'paid';
+                                    const overdue = !paid && new Date(u.due_date) < new Date(new Date().toLocaleDateString('en-CA'));
+                                    const cls = paid
+                                        ? 'bg-emerald-50 text-emerald-600'
+                                        : overdue
+                                          ? 'bg-rose-50 text-rose-600'
+                                          : 'bg-amber-50 text-amber-600';
+                                    return (
+                                        <li key={u.payment_id} className="flex items-center justify-between gap-3 py-2.5">
+                                            <div className="min-w-0">
+                                                <p className="truncate text-sm text-neutral-900">
+                                                    {u.description ?? (u.type === 'electricity' ? 'Electricity' : 'Water')}
+                                                </p>
+                                                <p className="text-[11px] text-neutral-500">
+                                                    {paid && u.payment_date ? `Paid ${fmtShort(u.payment_date)}` : `Due ${fmtShort(u.due_date)}`}
+                                                    {u.late_fee > 0 ? ` · incl. ₱${u.late_fee.toLocaleString()} late fee` : ''}
+                                                </p>
+                                            </div>
+                                            <div className="shrink-0 text-right">
+                                                <p className="text-sm font-semibold text-neutral-900">₱{u.amount.toLocaleString()}</p>
+                                                <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${cls}`}>
+                                                    {paid ? 'PAID' : overdue ? 'OVERDUE' : 'DUE'}
+                                                </span>
+                                            </div>
+                                        </li>
+                                    );
+                                })}
+                            </ul>
+                        </section>
+                    )}
 
                     {/* Payment proof + signature */}
                     {payment && (

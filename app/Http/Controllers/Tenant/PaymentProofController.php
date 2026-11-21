@@ -36,6 +36,7 @@ class PaymentProofController extends Controller
         DB::transaction(function () use ($profile, $request, $data) {
             // Every unpaid bill, oldest first (Due, Overdue or Awaiting verification).
             $unpaid = Payment::where('tenant_id', $profile->tenant_id)
+                ->where('type', 'rent')
                 ->where('status', '!=', 'paid')
                 ->orderBy('due_date')
                 ->orderBy('payment_id')

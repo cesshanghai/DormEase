@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Settings;
 use App\Http\Controllers\Controller;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\Auth;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 
@@ -24,6 +25,8 @@ class ProfileController extends Controller
 
         return Inertia::render('settings/profile', [
             'account' => [
+                'name' => $user->name,
+                'email' => $user->email,
                 'full_name' => $user->full_name,
                 'username' => $user->username,
                 'contact_number' => $user->contact_number,
@@ -37,8 +40,11 @@ class ProfileController extends Controller
         $user = $request->user();
 
         $data = $request->validate([
-            'full_name' => ['required', 'string', 'max:255'],
+            'name' => ['sometimes', 'required', 'string', 'max:255'],
+            'email' => ['sometimes', 'required', 'string', 'email', 'max:255', Rule::unique('users', 'email')->ignore($user->getKey(), $user->getKeyName())],
+            'full_name' => ['sometimes', 'nullable', 'string', 'max:255'],
             'username' => [
+                'sometimes',
                 'required',
                 'string',
                 'max:50',
@@ -51,17 +57,37 @@ class ProfileController extends Controller
             'username.unique' => 'That username is already taken.',
         ]);
 
-        // Only these three fields are written. Role and status cannot be changed here.
-        $user->forceFill($data)->save();
+        $primaryData = [
+            'full_name' => $data['full_name'] ?? $data['name'] ?? $user->full_name,
+            'name' => $data['name'] ?? $user->name,
+            'email' => $data['email'] ?? $user->email,
+            'username' => $data['username'] ?? $user->username,
+            'contact_number' => $data['contact_number'] ?? $user->contact_number,
+        ];
 
-        return back()->with('status', 'Profile updated.');
+        if (isset($data['email']) && $data['email'] !== $user->email) {
+            $primaryData['email_verified_at'] = null;
+        }
+
+        $user->forceFill($primaryData)->save();
+
+        return redirect()->route('profile.edit')->with('status', 'Profile updated.');
     }
 
-    /**
-     * Self-service account deletion is turned off. Ask an administrator instead.
-     */
-    public function destroy(): RedirectResponse
+    public function destroy(Request $request): RedirectResponse
     {
-        abort(403, 'Account deletion is disabled.');
+        $request->validate([
+            'password' => ['required', 'current_password'],
+        ]);
+
+        $user = $request->user();
+
+        Auth::guard('web')->logout();
+        $user->delete();
+
+        $request->session()->invalidate();
+        $request->session()->regenerateToken();
+
+        return redirect('/');
     }
 }

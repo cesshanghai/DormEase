@@ -1,5 +1,5 @@
 import { Head, Link } from '@inertiajs/react';
-import { Building2, ChevronRight, DoorOpen, Lock, Megaphone, Receipt, Wrench } from 'lucide-react';
+import { Building2, ChevronRight, ClipboardCheck, DoorOpen, Lock, Megaphone, Receipt, Wrench } from 'lucide-react';
 
 interface Props {
     room: { id: number; name: string };
@@ -8,9 +8,10 @@ interface Props {
 export default function PortalRoom({ room }: Props) {
     const items = [
         { label: 'View Room Info', href: `/portal/room/${room.id}/info`, icon: DoorOpen },
-        { label: 'Report an Issue', href: '/tenant/report', icon: Wrench, primary: true },
+        { label: 'Report an Issue', href: '/tenant/report', icon: Wrench },
         { label: 'View Rent Status', href: '/tenant/rent', icon: Receipt },
         { label: 'View Announcements', href: '/portal/announcements', icon: Megaphone },
+        { label: 'Apply as Tenant', href: `/portal/apply?room=${room.id}`, icon: ClipboardCheck },
     ];
 
     return (
@@ -61,21 +62,13 @@ export default function PortalRoom({ room }: Props) {
                     </div>
 
                     <div className="px-5 md:px-0 py-8 space-y-3 flex-1">
-                        {items.map(({ label, href, icon: Icon, primary }) => (
+                        {items.map(({ label, href, icon: Icon }) => (
                             <Link
                                 key={label}
                                 href={href}
-                                className={`flex items-center gap-3 rounded-full px-4 py-3.5 text-sm font-medium shadow-sm transition-colors ${
-                                    primary
-                                        ? 'bg-[#e8557a] text-white hover:bg-[#d94a6d]'
-                                        : 'bg-white text-neutral-900 border border-neutral-200 hover:bg-neutral-50'
-                                }`}
+                                className="group flex items-center gap-3 rounded-full px-4 py-3.5 text-sm font-medium shadow-sm transition-colors bg-white text-neutral-900 border border-neutral-200 [-webkit-tap-highlight-color:transparent] active:bg-[#e8557a] active:text-white active:border-[#e8557a] md:hover:bg-rose-50"
                             >
-                                <span
-                                    className={`w-9 h-9 rounded-full flex items-center justify-center ${
-                                        primary ? 'bg-white/25' : 'bg-rose-50 text-[#862846]'
-                                    }`}
-                                >
+                                <span className="w-9 h-9 rounded-full flex items-center justify-center bg-rose-50 text-[#862846] group-active:bg-white/25 group-active:text-white">
                                     <Icon className="w-4 h-4" />
                                 </span>
                                 <span className="flex-1">{label}</span>

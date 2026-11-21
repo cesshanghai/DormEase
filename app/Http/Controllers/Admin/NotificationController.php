@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Models\TenantApplication;
 use Carbon\Carbon;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Facades\Schema;
@@ -33,6 +34,22 @@ class NotificationController extends Controller
                     'body' => '₱' . number_format((float) $p->amount, 2) . " · Room {$room} · awaiting verification",
                     'href' => '/admin/payments?status=pending&month=' . Carbon::parse($p->due_date)->format('Y-m'),
                     'time' => optional($p->created_at)->toIso8601String() ?? Carbon::parse($p->due_date)->toIso8601String(),
+                ]);
+            });
+
+        // New tenant applications waiting for a decision
+        TenantApplication::with('room:room_id,room_number')->where('status', 'pending')
+            ->latest('application_id')->limit(10)->get()
+            ->each(function ($a) use ($items) {
+                $room = $a->room?->room_number;
+
+                $items->push([
+                    'id' => "application-{$a->application_id}",
+                    'type' => 'application',
+                    'title' => 'New tenant application: ' . $a->full_name,
+                    'body' => ($room ? "Wants {$room} · " : '') . "Ref {$a->reference} · awaiting approval",
+                    'href' => '/admin/applications?status=pending',
+                    'time' => optional($a->created_at)->toIso8601String(),
                 ]);
             });
 

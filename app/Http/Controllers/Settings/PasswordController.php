@@ -38,9 +38,9 @@ class PasswordController extends Controller
         ]);
 
         $request->user()->forceFill([
-            'password_hash' => Hash::make($validated['password']),
+            'password' => $validated['password'],
         ])->save();
 
-        return back()->with('status', 'Password updated.');
+        return redirect('/settings/password')->with('status', 'Password updated.');
     }
 }

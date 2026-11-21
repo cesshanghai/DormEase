@@ -119,6 +119,13 @@ class TenantController extends Controller
         $this->ensureRoomHasFreeBed((int) $data['room_id'], $data['status'], $tenant->tenant_id);
 
         $oldRoomId = $tenant->room_id;
+        $wasActive = $tenant->status === 'active';
+        $oldMoveIn = optional($tenant->move_in_date)->toDateString();
+
+        // Newly activated and the date wasn't changed by hand: move-in is today.
+        if (! $wasActive && $data['status'] === 'active' && (($data['move_in_date'] ?? null) === null || $data['move_in_date'] === $oldMoveIn)) {
+            $data['move_in_date'] = now()->toDateString();
+        }
 
         DB::transaction(function () use ($data, $tenant) {
             $tenant->user->update([

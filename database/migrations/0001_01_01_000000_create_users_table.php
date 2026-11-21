@@ -10,7 +10,9 @@ return new class extends Migration
     {
         Schema::create('users', function (Blueprint $table) {
             $table->increments('user_id');
+            $table->string('name');
             $table->string('username', 100)->unique();
+            $table->timestamp('email_verified_at')->nullable();
             $table->string('password_hash', 255);
             $table->string('role', 50)->default('tenant'); // admin, staff, tenant
             $table->string('position', 100)->nullable();

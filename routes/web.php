@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\Admin\ActivityController;
+use App\Http\Controllers\Admin\ApplicationController as AdminApplicationController;
 use App\Http\Controllers\Admin\AnnouncementController;
 use App\Http\Controllers\Admin\DashboardController;
+use App\Http\Controllers\Admin\InsightsController;
 use App\Http\Controllers\Admin\MaintenanceController;
 use App\Http\Controllers\Admin\NotificationController;
 use App\Http\Controllers\Admin\PaymentController;
@@ -12,6 +14,7 @@ use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Admin\StaffController;
 use App\Http\Controllers\Admin\TenantController;
 use App\Http\Controllers\Auth\AdminPasswordResetController;
+use App\Http\Controllers\ApplicationController;
 use App\Http\Controllers\FrontDeskChatController; // NEW
 use App\Http\Controllers\RoomPortalController;
 use App\Http\Controllers\Staff\TaskController as StaffTaskController;
@@ -25,7 +28,7 @@ use App\Http\Middleware\StaffOnly;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/', function () {
-    return redirect()->route('login');
+    return response('DormEase', 200);
 })->name('home');
 
 // Public room portal (opened by scanning the room QR code)
@@ -42,6 +45,18 @@ Route::prefix('portal/room')->name('portal.room.')->group(function () {
 // Public announcements page
 Route::get('/portal/announcements', [RoomPortalController::class, 'announcements'])
     ->name('portal.announcements');
+
+// Public tenant application (visitors apply online, no account needed)
+Route::get('/portal/apply', [ApplicationController::class, 'create'])
+    ->name('portal.apply');
+
+Route::post('/portal/apply', [ApplicationController::class, 'store'])
+    ->middleware('throttle:5,10')
+    ->name('portal.apply.store');
+
+Route::get('/portal/apply/status', [ApplicationController::class, 'status'])
+    ->middleware('throttle:20,1')
+    ->name('portal.apply.status');
 
 // Public front desk AI chat (used on the login pages) // NEW
 Route::post('/front-desk/chat', FrontDeskChatController::class) // NEW
@@ -62,6 +77,9 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('activity', [ActivityController::class, 'index'])
             ->name('activity');
 
+        Route::get('insights', [InsightsController::class, 'index'])
+            ->name('insights');
+
         Route::resource('rooms', RoomController::class)
             ->parameters(['rooms' => 'room']);
 
@@ -71,6 +89,19 @@ Route::middleware(['auth', 'role:admin'])
 
         Route::post('tenants/{tenant}/reset-password', [TenantController::class, 'resetPassword'])
             ->name('tenants.reset-password');
+
+        // Tenant applications (from visitors)
+        Route::get('applications', [AdminApplicationController::class, 'index'])
+            ->name('applications');
+
+        Route::post('applications/{application}/approve', [AdminApplicationController::class, 'approve'])
+            ->name('applications.approve');
+
+        Route::post('applications/{application}/reject', [AdminApplicationController::class, 'reject'])
+            ->name('applications.reject');
+
+        Route::get('applications/{application}/contract', [AdminApplicationController::class, 'contract'])
+            ->name('applications.contract');
 
         // Philippine address lists
         Route::get('psgc/provinces', [PsgcController::class, 'provinces'])
@@ -88,6 +119,9 @@ Route::middleware(['auth', 'role:admin'])
 
         Route::post('payments/generate', [PaymentController::class, 'generateBilling'])
             ->name('payments.generate');
+
+        Route::post('payments/utilities', [PaymentController::class, 'generateUtility'])
+            ->name('payments.utilities');
 
         Route::post('payments', [PaymentController::class, 'store'])
             ->name('payments.store');

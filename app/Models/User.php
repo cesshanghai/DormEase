@@ -3,16 +3,20 @@
 namespace App\Models;
 
 use Database\Factories\UserFactory;
+use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
+use Illuminate\Auth\Notifications\ResetPassword;
+use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
+use Illuminate\Support\Facades\Hash;
 
-class User extends Authenticatable
+class User extends Authenticatable implements MustVerifyEmail
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable;
+    use HasFactory, Notifiable, MustVerifyEmailTrait;
 
     /**
      * Primary key
@@ -24,6 +28,9 @@ class User extends Authenticatable
      */
     protected $fillable = [
         'username',
+        'name',
+        'email',
+        'password',
         'password_hash',
         'role',
         'position',
@@ -35,6 +42,7 @@ class User extends Authenticatable
      * The attributes that should be hidden.
      */
     protected $hidden = [
+        'password',
         'password_hash',
         'remember_token',
     ];
@@ -50,8 +58,24 @@ class User extends Authenticatable
     protected function casts(): array
     {
         return [
+            'email_verified_at' => 'datetime',
             'password_hash' => 'hashed',
         ];
+    }
+
+    public function getIdAttribute(): mixed
+    {
+        return $this->attributes['user_id'] ?? $this->attributes['id'] ?? null;
+    }
+
+    public function getPasswordAttribute(): string
+    {
+        return $this->password_hash ?? '';
+    }
+
+    public function setPasswordAttribute(string $value): void
+    {
+        $this->attributes['password_hash'] = Hash::make($value);
     }
 
     /**
@@ -65,6 +89,11 @@ class User extends Authenticatable
     public function getAuthPassword(): string
     {
         return $this->password_hash;
+    }
+
+    public function sendPasswordResetNotification($token): void
+    {
+        $this->notify(new ResetPassword($token));
     }
 
     /**
@@ -93,10 +122,10 @@ class User extends Authenticatable
         return $this->hasOne(TenantProfile::class, 'user_id', 'user_id');
     }
 
-       public function staffProfile(): HasOne
-   {
-       return $this->hasOne(StaffProfile::class, 'user_id', 'user_id');
-   }
+    public function staffProfile(): HasOne
+    {
+        return $this->hasOne(StaffProfile::class, 'user_id', 'user_id');
+    }
 
     public function assignedRequests(): HasMany
     {

@@ -388,8 +388,11 @@ function DeleteRoomModal({ room, onClose }: { room: Room; onClose: () => void })
 
 function QrModal({ room, baseUrl, onClose }: { room: Room; baseUrl?: string; onClose: () => void }) {
     const wrapRef = useRef<HTMLDivElement>(null);
-    // Uses APP_URL from the server; falls back to the browser address if it's missing.
-    const url = `${(baseUrl || window.location.origin).replace(/\/$/, '')}/portal/room/${room.room_id}`;
+    // Uses the address the admin opened in the browser (so it follows the current WiFi/IP).
+    // On localhost a phone can't reach it, so fall back to APP_URL from the server.
+    const isLocalOnly = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
+    const origin = isLocalOnly ? baseUrl || window.location.origin : window.location.origin;
+    const url = `${origin.replace(/\/$/, '')}/portal/room/${room.room_id}`;
     const fileName = `qr-${room.room_number.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
 
     const getDataUrl = () => wrapRef.current?.querySelector('canvas')?.toDataURL('image/png') ?? '';

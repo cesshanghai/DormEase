@@ -905,7 +905,14 @@ function TenantModal({
                             <label className={label}>Status</label>
                             <select
                                 value={data.status}
-                                onChange={(e) => setData('status', e.target.value as Tenant['status'])}
+                                onChange={(e) => {
+                                    const next = e.target.value as Tenant['status'];
+                                    setData('status', next);
+                                    // Activating a tenant = they move in today (still editable below).
+                                    if (next === 'active' && tenant?.status !== 'active') {
+                                        setData('move_in_date', new Date().toLocaleDateString('en-CA'));
+                                    }
+                                }}
                                 className={input}
                             >
                                 <option value="active">Active</option>

@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Admin;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Models\Room;
 use App\Models\TenantProfile;
 use App\Support\Billing;
 use Carbon\Carbon;
@@ -85,6 +86,34 @@ class PaymentController extends Controller
                 ])
                 ->values(),
             'unpaid' => $this->unpaidTenants($start, $end),
+            // Unpaid electricity / water bills, used to pre-fill "Record Manual Payment".
+            'utilityBills' => Payment::where('type', '!=', 'rent')
+                ->where('status', '!=', 'paid')
+                ->orderBy('due_date')
+                ->orderBy('payment_id')
+                ->get()
+                ->map(fn ($p) => [
+                    'payment_id' => $p->payment_id,
+                    'tenant_id' => $p->tenant_id,
+                    'type' => $p->type,
+                    'description' => $p->description,
+                    'amount' => (string) $p->amount,
+                    'due_date' => $p->due_date->toDateString(),
+                ])
+                ->values()
+                ->all(),
+            // For "Generate Utility Bill": who the bill will be split between.
+            'utilityRooms' => Room::withCount(['tenants as residents' => fn ($q) => $q->where('status', 'active')])
+                ->orderBy('room_number')
+                ->get()
+                ->map(fn ($r) => [
+                    'room_id' => $r->room_id,
+                    'room_number' => $r->room_number,
+                    'residents' => (int) $r->residents,
+                ])
+                ->values()
+                ->all(),
+            'activeResidents' => TenantProfile::where('status', 'active')->count(),
             'filters' => $request->only(['search', 'status', 'month']),
             'currentMonth' => $month,
             'summary' => [
@@ -118,13 +147,15 @@ class PaymentController extends Controller
     private function unpaidTenants(Carbon $start, Carbon $end): array
     {
         // Every bill due this month, grouped per tenant.
-        $billsByTenant = Payment::whereBetween('due_date', [$start, $end])
+        $billsByTenant = Payment::where('type', 'rent')
+            ->whereBetween('due_date', [$start, $end])
             ->orderByDesc('payment_id')
             ->get()
             ->groupBy('tenant_id');
 
         // The most recent amount each tenant was billed (fallback when no monthlyRent() exists).
         $lastAmount = Payment::select('tenant_id', 'amount')
+            ->where('type', 'rent')
             ->orderByDesc('due_date')
             ->orderByDesc('payment_id')
             ->get()
@@ -200,8 +231,11 @@ class PaymentController extends Controller
             $residents = TenantProfile::with('room')->where('status', 'active')->get();
 
             foreach ($residents as $t) {
-                $movedInLater = $t->move_in_date && $t->move_in_date->gt($end);
+                // A new tenant is not billed for the month they move in (unless they move in on the 1st).
+                // Their first bill is next month's. Same rule the unpaid list uses.
+                $movedInLater = ! Billing::isBillable($t->move_in_date ?? $t->created_at, $start);
                 $hasBill = Payment::where('tenant_id', $t->tenant_id)
+                    ->where('type', 'rent')
                     ->whereBetween('due_date', [$start->toDateString(), $end->toDateString()])
                     ->exists();
 
@@ -224,6 +258,79 @@ class PaymentController extends Controller
         return back()->with('status', "{$created} bills created, {$skipped} skipped.");
     }
 
+    /**
+     * Electricity (one submeter per room) is split equally between the Active residents of that room.
+     * Water (one bill for the whole building) is split equally between every Active resident.
+     * Each resident gets their own bill, due 7 days after the billing date.
+     */
+    public function generateUtility(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'type' => ['required', 'in:electricity,water'],
+            'billing_date' => ['required', 'date'],
+            'total_amount' => ['required', 'numeric', 'min:0.01', 'max:9999999'],
+            'room_id' => ['required_if:type,electricity', 'nullable', 'exists:rooms,room_id'],
+        ]);
+
+        $billing = Carbon::parse($data['billing_date'])->startOfDay();
+        $period = $billing->format('F Y');
+
+        if ($data['type'] === 'electricity') {
+            $room = Room::findOrFail($data['room_id']);
+            $residents = TenantProfile::where('status', 'active')
+                ->where('room_id', $room->room_id)
+                ->orderBy('tenant_id')
+                ->get();
+            $description = "Electricity - {$room->room_number} - {$period}";
+        } else {
+            $residents = TenantProfile::where('status', 'active')->orderBy('tenant_id')->get();
+            $description = "Water - {$period}";
+        }
+
+        if ($residents->isEmpty()) {
+            throw ValidationException::withMessages([
+                'total_amount' => 'There are no Active residents to split this bill with.',
+            ]);
+        }
+
+        $alreadyBilled = Payment::where('type', $data['type'])
+            ->where('description', $description)
+            ->whereIn('tenant_id', $residents->pluck('tenant_id'))
+            ->exists();
+
+        if ($alreadyBilled) {
+            throw ValidationException::withMessages([
+                'billing_date' => "{$description} was already generated.",
+            ]);
+        }
+
+        $count = $residents->count();
+        $total = round((float) $data['total_amount'], 2);
+        $share = floor($total / $count * 100) / 100;
+        $remainder = round($total - $share * $count, 2); // leftover centavos go to the first resident
+        $dueDate = $billing->copy()->addDays(7)->toDateString();
+
+        DB::transaction(function () use ($residents, $data, $description, $share, $remainder, $dueDate) {
+            foreach ($residents as $i => $t) {
+                Payment::create([
+                    'tenant_id' => $t->tenant_id,
+                    'type' => $data['type'],
+                    'description' => $description,
+                    'amount' => round($share + ($i === 0 ? $remainder : 0), 2),
+                    'due_date' => $dueDate,
+                    'status' => 'pending',
+                    'payment_method' => null,
+                ]);
+            }
+        });
+
+        return back()->with(
+            'status',
+            "{$description}: ₱" . number_format($total, 2) . " split between {$count} resident" . ($count > 1 ? 's' : '')
+                . " (₱" . number_format($share, 2) . " each). Due " . Carbon::parse($dueDate)->format('M d, Y') . '.'
+        );
+    }
+
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
@@ -232,7 +339,7 @@ class PaymentController extends Controller
             'due_date' => ['required', 'date'],
             'payment_date' => ['required', 'date'],
             'payment_method' => ['required', 'in:Cash,GCash'],
-            'late_fee' => ['nullable', 'numeric', 'min:0'],
+            'type' => ['nullable', 'in:rent,electricity,water'],
             'receipt' => ['nullable', 'image', 'max:5120'],
             'notes' => ['nullable', 'string', 'max:500'],
             'address' => ['nullable', 'string', 'max:255'],
@@ -247,7 +354,9 @@ class PaymentController extends Controller
         $paymentDate = Carbon::parse($data['payment_date']);
         $dueDate = Carbon::parse($data['due_date']);
 
-        $lateFee = $paymentDate->gt($dueDate) ? (float) ($data['late_fee'] ?? 0) : 0;
+        // Penalty comes from the house rules automatically: the admin no longer types it.
+        $type = $data['type'] ?? 'rent';
+        $lateFee = Billing::lateFee($dueDate, $paymentDate, $type);
 
         $values = [
             'amount' => (float) $data['amount'] + $lateFee,
@@ -266,6 +375,7 @@ class PaymentController extends Controller
 
         // Never creates a new row: the payment is applied to the resident's oldest unpaid bill.
         $bill = Payment::where('tenant_id', $tenant->tenant_id)
+            ->where('type', $type)
             ->where('status', '!=', 'paid')
             ->orderBy('due_date')
             ->orderBy('payment_id')
@@ -273,7 +383,9 @@ class PaymentController extends Controller
 
         if (! $bill) {
             throw ValidationException::withMessages([
-                'tenant_id' => 'This resident has no unpaid bill. Generate the billing first.',
+                'tenant_id' => $type === 'rent'
+                    ? 'This resident has no unpaid bill. Generate the billing first.'
+                    : 'This resident has no unpaid ' . $type . ' bill. Use "Generate Utility Bill" first.',
             ]);
         }
 
@@ -367,7 +479,11 @@ class PaymentController extends Controller
 
         // Saved on the bill so it shows up in the tenant's notification bell.
         $payment->update([
-            'reminder_message' => $data['message'] ?? 'Reminder: your rent of ₱'.number_format((float) $payment->amount, 2)
+            'reminder_message' => $data['message'] ?? 'Reminder: your '.match ($payment->type) {
+                'electricity' => 'electricity bill',
+                'water' => 'water bill',
+                default => 'rent',
+            }.' of ₱'.number_format((float) $payment->amount, 2)
                 .' is due '.$payment->due_date->format('M d, Y').'.',
             'reminder_sent_at' => now(),
         ]);

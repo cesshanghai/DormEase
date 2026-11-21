@@ -4,6 +4,7 @@ import {
     Bell,
     Building2,
     CheckCheck,
+    ClipboardCheck,
     ClipboardList,
     KeyRound,
     LayoutDashboard,
@@ -26,7 +27,7 @@ interface AuthUser {
 
 interface Notice {
     id: string;
-    type: 'payment' | 'overdue' | 'maintenance';
+    type: 'payment' | 'overdue' | 'maintenance' | 'application';
     title: string;
     body: string;
     href: string;
@@ -50,6 +51,7 @@ const nav: { group: string; items: NavItem[] }[] = [
         items: [
             { label: 'Rooms', href: '/admin/rooms', icon: Building2 },
             { label: 'Tenants', href: '/admin/tenants', icon: Users },
+            { label: 'Applications', href: '/admin/applications', icon: ClipboardCheck },
             { label: 'Staff', href: '/admin/staff', icon: ShieldCheck },
         ],
     },
@@ -101,6 +103,7 @@ const noticeStyle: Record<Notice['type'], { icon: typeof Wallet; tone: string }>
     payment: { icon: Wallet, tone: 'bg-amber-50 text-amber-600' },
     overdue: { icon: AlertTriangle, tone: 'bg-rose-50 text-rose-600' },
     maintenance: { icon: Wrench, tone: 'bg-sky-50 text-sky-600' },
+    application: { icon: ClipboardCheck, tone: 'bg-violet-50 text-violet-600' },
 };
 
 function useClickOutside(ref: React.RefObject<HTMLElement | null>, onOutside: () => void, active: boolean) {

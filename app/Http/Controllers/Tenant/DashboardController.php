@@ -24,6 +24,7 @@ class DashboardController extends Controller
         $payment = null;
         $paymentData = null;
         $payments = [];
+        $utilities = [];
         $canUpload = false;
 
         if ($profile && $profile->room) {
@@ -39,6 +40,7 @@ class DashboardController extends Controller
         if ($profile) {
             /** @var \Illuminate\Database\Eloquent\Collection<int, Payment> $history */
             $history = Payment::where('tenant_id', $profile->tenant_id)
+                ->where('type', 'rent')
                 ->orderByDesc('due_date')
                 ->orderByDesc('payment_id')
                 ->limit(24)
@@ -46,10 +48,30 @@ class DashboardController extends Controller
 
             // The bill the resident must act on: oldest unpaid one. Falls back to the latest row (e.g. Paid).
             $openBill = Payment::where('tenant_id', $profile->tenant_id)
+                ->where('type', 'rent')
                 ->where('status', '!=', 'paid')
                 ->orderBy('due_date')
                 ->orderBy('payment_id')
                 ->first();
+
+            // Electricity and water bills (shown in their own card; paid at the front desk).
+            $utilities = Payment::where('tenant_id', $profile->tenant_id)
+                ->where('type', '!=', 'rent')
+                ->orderByDesc('due_date')
+                ->orderByDesc('payment_id')
+                ->limit(12)
+                ->get()
+                ->map(fn (Payment $p) => [
+                    'payment_id' => $p->payment_id,
+                    'type' => $p->type,
+                    'description' => $p->description,
+                    'amount' => (float) $p->amount,
+                    'late_fee' => (float) ($p->late_fee ?? 0),
+                    'status' => $p->status,
+                    'due_date' => $p->due_date->toDateString(),
+                    'payment_date' => $p->payment_date?->toDateString(),
+                ])
+                ->all();
 
             $payment = $openBill ?? $history->first();
             $canUpload = $openBill && ! $openBill->proof_image_url;
@@ -75,6 +97,7 @@ class DashboardController extends Controller
             'rent' => $rent,
             'payment' => $paymentData,
             'payments' => $payments,
+            'utilities' => $utilities,
             'canUpload' => (bool) $canUpload,
             'address' => $profile?->address,
             'announcements' => $this->announcements(),

@@ -34,4 +34,83 @@ class Billing
 
         return self::isBillable($moveIn, $monthStart) ? $monthStart : $monthStart->copy()->addMonth();
     }
+
+    /** Grace period: no rent penalty until this many days after the due date (the 5th, for a bill due on the 1st). */
+    public const GRACE_DAYS = 5;
+
+    /** Rent penalty for the first stretch after the grace period (up to 15 days after the due date). */
+    public const LATE_FEE_FIRST = 100.00;
+
+    /** Extra rent penalty once the cutoff passes (more than 15 days after the due date). */
+    public const LATE_FEE_CUTOFF = 50.00;
+
+    /** Utilities (electricity and water): penalty after the 15th, and again after the 30th. */
+    public const UTILITY_FEE_FIRST = 50.00;
+    public const UTILITY_FEE_CUTOFF = 50.00;
+
+    /**
+     * Late penalty from the house rules, worked out automatically.
+     * $type is 'rent', 'electricity' or 'water'.
+     */
+    public static function lateFee($dueDate, $paidOn, string $type = 'rent'): float
+    {
+        return $type === 'rent'
+            ? self::rentLateFee($dueDate, $paidOn)
+            : self::utilityLateFee($dueDate, $paidOn);
+    }
+
+    /**
+     *  - paid within the grace period (up to the 5th) ... 0
+     *  - 6 to 15 days after the due date ................ 100
+     *  - more than 15 days after the due date (cutoff) .. 100 + 50 = 150
+     */
+    public static function rentLateFee($dueDate, $paidOn): float
+    {
+        $due = Carbon::parse($dueDate)->startOfDay();
+        $paid = Carbon::parse($paidOn)->startOfDay();
+
+        $daysLate = (int) $due->diffInDays($paid, false);
+
+        if ($daysLate <= self::GRACE_DAYS) {
+            return 0.0;
+        }
+
+        return $daysLate <= 15
+            ? self::LATE_FEE_FIRST
+            : self::LATE_FEE_FIRST + self::LATE_FEE_CUTOFF;
+    }
+
+    /**
+     * Electricity and water bills are due 7 days after the billing date.
+     *  - not paid by the 15th (of the due month) ...... 50
+     *  - still not paid by the 30th (cutoff) .......... 50 more (100 in total)
+     * If the due date is already past the 15th/30th, the penalty starts after the due date instead.
+     */
+    public static function utilityLateFee($dueDate, $paidOn): float
+    {
+        $due = Carbon::parse($dueDate)->startOfDay();
+        $paid = Carbon::parse($paidOn)->startOfDay();
+
+        $first = $due->copy()->day(15);
+        if ($first->lt($due)) {
+            $first = $due->copy();
+        }
+
+        $second = $due->copy()->day(min(30, $due->daysInMonth));
+        if ($second->lt($due)) {
+            $second = $due->copy();
+        }
+
+        $fee = 0.0;
+
+        if ($paid->gt($first)) {
+            $fee += self::UTILITY_FEE_FIRST;
+        }
+
+        if ($paid->gt($second)) {
+            $fee += self::UTILITY_FEE_CUTOFF;
+        }
+
+        return $fee;
+    }
 }

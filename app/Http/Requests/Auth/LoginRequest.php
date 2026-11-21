@@ -21,7 +21,8 @@ class LoginRequest extends FormRequest
     public function rules(): array
     {
         return [
-            'username' => ['required', 'string'],
+            'username' => ['sometimes', 'required_without:email', 'string'],
+            'email' => ['sometimes', 'required_without:username', 'email', 'string'],
             'password' => ['required', 'string'],
         ];
     }
@@ -30,13 +31,15 @@ class LoginRequest extends FormRequest
     {
         $this->ensureIsNotRateLimited();
 
-        $login = $this->string('username');
+        $login = trim((string) ($this->input('username') ?? $this->input('email') ?? ''));
 
-        $user = User::where('username', $login)
+        $user = User::query()
+            ->where('email', $login)
+            ->orWhere('username', $login)
             ->orWhere('contact_number', $login)
             ->first();
 
-        if (! $user || ! Hash::check($this->string('password'), $user->password_hash)) {
+        if (! $user || ! Hash::check($this->string('password'), $user->getAuthPassword())) {
             RateLimiter::hit($this->throttleKey());
 
             throw ValidationException::withMessages([
@@ -69,6 +72,8 @@ class LoginRequest extends FormRequest
 
     public function throttleKey(): string
     {
-        return Str::transliterate(Str::lower($this->string('username')).'|'.$this->ip());
+        $login = trim((string) ($this->input('username') ?? $this->input('email') ?? ''));
+
+        return Str::transliterate(Str::lower($login).'|'.$this->ip());
     }
 }
