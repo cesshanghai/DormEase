@@ -2,10 +2,8 @@
 
 namespace App\Models;
 
+use App\Notifications\AdminResetPassword;
 use Database\Factories\UserFactory;
-use Illuminate\Auth\MustVerifyEmail as MustVerifyEmailTrait;
-use Illuminate\Auth\Notifications\ResetPassword;
-use Illuminate\Contracts\Auth\MustVerifyEmail;
 use Illuminate\Database\Eloquent\Factories\HasFactory;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
@@ -13,53 +11,38 @@ use Illuminate\Foundation\Auth\User as Authenticatable;
 use Illuminate\Notifications\Notifiable;
 use Illuminate\Support\Facades\Hash;
 
-class User extends Authenticatable implements MustVerifyEmail
+class User extends Authenticatable
 {
     /** @use HasFactory<UserFactory> */
-    use HasFactory, Notifiable, MustVerifyEmailTrait;
+    use HasFactory, Notifiable;
 
-    /**
-     * Primary key
-     */
     protected $primaryKey = 'user_id';
 
-    /**
-     * The attributes that are mass assignable.
-     */
     protected $fillable = [
         'username',
-        'name',
         'email',
-        'password',
         'password_hash',
+        'must_change_password',
         'role',
         'position',
         'full_name',
         'contact_number',
+        'signature_path',
     ];
 
-    /**
-     * The attributes that should be hidden.
-     */
     protected $hidden = [
-        'password',
         'password_hash',
         'remember_token',
     ];
 
-    /**
-     * Users table only has created_at.
-     */
+    /** Users table only has created_at. */
     public const UPDATED_AT = null;
 
-    /**
-     * Cast password_hash so it's auto-hashed on assignment.
-     */
     protected function casts(): array
     {
         return [
-            'email_verified_at' => 'datetime',
             'password_hash' => 'hashed',
+            'must_change_password' => 'boolean',
         ];
     }
 
@@ -78,9 +61,6 @@ class User extends Authenticatable implements MustVerifyEmail
         $this->attributes['password_hash'] = Hash::make($value);
     }
 
-    /**
-     * Tell Laravel which column contains the password.
-     */
     public function getAuthPasswordName(): string
     {
         return 'password_hash';
@@ -91,32 +71,16 @@ class User extends Authenticatable implements MustVerifyEmail
         return $this->password_hash;
     }
 
+    /** Admin reset link (points to the admin reset page). */
     public function sendPasswordResetNotification($token): void
     {
-        $this->notify(new ResetPassword($token));
+        $this->notify(new AdminResetPassword($token));
     }
 
-    /**
-     * Role helpers
-     */
-    public function isAdmin(): bool
-    {
-        return $this->role === 'admin';
-    }
+    public function isAdmin(): bool  { return $this->role === 'admin'; }
+    public function isStaff(): bool  { return $this->role === 'staff'; }
+    public function isTenant(): bool { return $this->role === 'tenant'; }
 
-    public function isStaff(): bool
-    {
-        return $this->role === 'staff';
-    }
-
-    public function isTenant(): bool
-    {
-        return $this->role === 'tenant';
-    }
-
-    /**
-     * Relationships
-     */
     public function tenantProfile(): HasOne
     {
         return $this->hasOne(TenantProfile::class, 'user_id', 'user_id');

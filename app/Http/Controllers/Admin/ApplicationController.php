@@ -104,8 +104,8 @@ class ApplicationController extends Controller
             'move_in_date' => ['nullable', 'date'],
         ]);
 
-        // Applicants choose their own login on the form. Older applications (no password) get a temporary one.
-        $tempPassword = $application->password_hash ? null : Str::password(10, symbols: false);
+        // A temporary password is created and emailed to the applicant with their username.
+        $tempPassword = Str::password(10, symbols: false);
         $credentials = null;
 
         DB::transaction(function () use ($application, $data, $request, $tempPassword, &$credentials) {
@@ -125,14 +125,14 @@ class ApplicationController extends Controller
             $user = User::create([
                 'username' => $username,
                 'email' => $app->email && ! User::where('email', $app->email)->exists() ? $app->email : null,
-                'password_hash' => $app->password_hash ?: $tempPassword,
+                'password_hash' => $tempPassword,
                 'role' => 'tenant',
                 'full_name' => $app->full_name,
                 'contact_number' => $app->mobile_number,
             ]);
 
-            // Chose their own password on the form: no forced change. Temporary one: they set theirs on first login.
-            $user->forceFill(['must_change_password' => $tempPassword !== null])->save();
+            // They set their own password on first login.
+            $user->forceFill(['must_change_password' => true])->save();
 
             // The first parent on the sheet doubles as the emergency contact.
             $useFather = filled($app->father_name);
@@ -163,26 +163,27 @@ class ApplicationController extends Controller
                 'admin_remarks' => null,
             ]);
 
-            if ($tempPassword !== null) {
-                $credentials = [
-                    'full_name' => $app->full_name,
-                    'username' => $username,
-                    'password' => $tempPassword,
-                ];
-            }
+            $credentials = [
+                'full_name' => $app->full_name,
+                'username' => $username,
+                'password' => $tempPassword,
+            ];
 
-            // The plain username may have changed if it was taken in the meantime.
             $app->update(['username' => $username]);
         });
 
         $this->syncRoomStatus((int) $data['room_id']);
 
         $application->refresh();
-        $this->notifyApplicant($application);
+        $emailed = $this->notifyApplicant($application, $credentials['username'], $credentials['password']);
 
         return back()
-            ->with('status', "{$application->full_name} was approved and added as a tenant." . ($credentials ? '' : ' They can log in with the username and password they chose.'))
-            ->with('temp_credentials', $credentials);
+            ->with('status', "{$application->full_name} was approved and added as a tenant. "
+                . ($emailed
+                    ? "Their username and temporary password were emailed to {$application->email}."
+                    : 'The email could not be sent, so please give them the login details below.'))
+            // The login details only pop up when the email did not go out (otherwise it would be confusing).
+            ->with('temp_credentials', $emailed ? null : $credentials);
     }
 
     public function reject(Request $request, TenantApplication $application): RedirectResponse
@@ -237,17 +238,22 @@ class ApplicationController extends Controller
         ]);
     }
 
-    private function notifyApplicant(TenantApplication $application): void
+    /** Returns true when the email went out. A mail problem must never undo the review. */
+    private function notifyApplicant(TenantApplication $application, ?string $username = null, ?string $tempPassword = null): bool
     {
         if (! $application->email) {
-            return;
+            return false;
         }
 
-        // A mail problem must never undo the review.
         try {
-            Notification::route('mail', $application->email)->notify(new TenantApplicationReviewed($application));
+            Notification::route('mail', $application->email)
+                ->notify(new TenantApplicationReviewed($application, $username, $tempPassword));
+
+            return true;
         } catch (\Throwable $e) {
             report($e);
+
+            return false;
         }
     }
 

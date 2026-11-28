@@ -7,7 +7,6 @@ interface Application {
     name: string;
     status: 'pending' | 'approved' | 'rejected';
     room: string | null;
-    username: string | null;
     remarks: string | null;
     submitted_at: string | null;
     reviewed_at: string | null;
@@ -86,11 +85,10 @@ export default function ApplicationStatus({ application, notFound, query }: Prop
                         <h1 className="text-xl font-semibold text-neutral-900 mt-4">{view.title}</h1>
                         <p className="text-sm text-neutral-600 mt-2">{view.body}</p>
 
-                        {application.status === 'approved' && application.username && (
+                        {application.status === 'approved' && (
                             <div className="text-sm text-left bg-emerald-50 text-emerald-800 rounded-lg p-3 mt-3">
-                                Your account is ready. Log in with username{' '}
-                                <span className="font-mono font-semibold">{application.username}</span> and the password you
-                                created.{' '}
+                                Your account is ready. We sent your <strong>username and temporary password</strong> to your email.
+                                Log in, then set your own password.{' '}
                                 <Link href="/login" className="font-medium underline">
                                     Go to login
                                 </Link>

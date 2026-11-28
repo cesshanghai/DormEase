@@ -42,7 +42,10 @@ class AdminPasswordResetController extends Controller
         }
 
         // Same message whether or not the email exists (prevents account guessing).
-        return back()->with('status', 'If that email belongs to an admin account, a password reset link has been sent.');
+        return back()->with(
+            'status',
+            'If that email belongs to an admin account, a password reset link has been sent.'
+        );
     }
 
     /** Page opened from the emailed link. */
@@ -58,26 +61,30 @@ class AdminPasswordResetController extends Controller
     public function update(Request $request)
     {
         $request->validate([
-            'token' => ['required'],
-            'email' => ['required', 'email'],
+            'token'    => ['required'],
+            'email'    => ['required', 'email'],
             'password' => ['required', 'string', 'min:8', 'confirmed'],
         ]);
 
-        $isAdmin = User::where('email', $request->email)->where('role', 'admin')->exists();
+        $invalid = fn () => ValidationException::withMessages([
+            'email' => 'This reset link is invalid or has expired.',
+        ]);
+
+        $isAdmin = User::where('email', $request->email)
+            ->where('role', 'admin')
+            ->exists();
 
         if (! $isAdmin) {
-            throw ValidationException::withMessages([
-                'email' => 'This reset link is invalid or has expired.',
-            ]);
+            throw $invalid();
         }
 
         $status = Password::broker()->reset(
             $request->only('email', 'password', 'password_confirmation', 'token'),
             function ($user, $password) {
                 $user->forceFill([
-                    'password_hash' => Hash::make($password),
+                    'password_hash'        => Hash::make($password),
                     'must_change_password' => 0,
-                    'remember_token' => Str::random(60),
+                    'remember_token'       => Str::random(60),
                 ])->save();
 
                 event(new PasswordReset($user));
@@ -85,11 +92,10 @@ class AdminPasswordResetController extends Controller
         );
 
         if ($status !== Password::PASSWORD_RESET) {
-            throw ValidationException::withMessages([
-                'email' => __($status),
-            ]);
+            throw $invalid();   // same message for wrong/expired token
         }
 
-        return redirect('/admin/login')->with('status', 'Password updated. You can sign in now.');
+        return redirect('/admin/login')
+            ->with('status', 'Password updated. You can sign in now.');
     }
 }

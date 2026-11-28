@@ -40,7 +40,7 @@ export default function SetPassword({ firstName }: Props) {
     };
 
     const field =
-        'w-full px-3 pr-11 py-3 rounded-lg bg-neutral-100 border border-transparent text-sm focus:outline-none focus:ring-2 focus:ring-[#862846] focus:bg-white [&::-ms-reveal]:hidden [&::-ms-clear]:hidden';
+        'w-full px-3 pr-11 py-3 rounded-lg bg-neutral-100 border border-transparent text-sm text-neutral-900 placeholder:text-neutral-400 focus:outline-none focus:ring-2 focus:ring-[#862846] focus:bg-white [&::-ms-reveal]:hidden [&::-ms-clear]:hidden';
 
     return (
         <div className="flex min-h-screen justify-center bg-neutral-50 md:items-center md:p-6">

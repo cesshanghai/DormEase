@@ -198,12 +198,16 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
     const q = search.trim().toLowerCase();
     const noBillRows = unpaidList
         .filter((u) => u.payment_id === null)
-        .filter((u) => statusFilter === 'all' || statusFilter === 'pending' || statusFilter === 'unpaid' || (statusFilter === 'late' && daysLateUnpaid(u.due_date) > 0))
+        .filter(
+            (u) =>
+                statusFilter === 'all' ||
+                (statusFilter === 'due' && daysLateUnpaid(u.due_date) <= 0) ||
+                (statusFilter === 'overdue' && daysLateUnpaid(u.due_date) > 0),
+        )
         .filter((u) => !q || u.name.toLowerCase().includes(q) || (u.room ?? '').toLowerCase().includes(q))
         .sort((a, b) => toDay(a.due_date) - toDay(b.due_date));
 
-    // "Unpaid" = every bill that is not paid. Filtered here too, so it works even if the server ignores status=unpaid.
-    const visiblePayments = statusFilter === 'unpaid' ? payments.data.filter((p) => p.status !== 'paid') : payments.data;
+    const visiblePayments = payments.data;
     const shownCount = visiblePayments.length + noBillRows.length;
 
     // Pick up tenant signatures / proofs automatically (every 10s while the tab is visible).
@@ -302,10 +306,10 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                     </div>
                 </div>
                 <div className="bg-white rounded-xl border border-neutral-200 p-5">
-                    <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Pending Verification</p>
+                    <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Awaiting Verification</p>
                     <p className="text-2xl font-semibold text-neutral-900">{money(summary.pending_verification)}</p>
                     <span className="inline-block mt-2 text-xs px-2 py-1 rounded-full bg-amber-50 text-amber-600">
-                        ● {summary.pending_count} transactions pending
+                        ● {summary.pending_count} awaiting verification
                     </span>
                 </div>
                 <div className="bg-white rounded-xl border border-neutral-200 p-5">
@@ -349,10 +353,11 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                     className="px-3 py-2 rounded-lg border border-neutral-300 bg-white text-sm"
                 >
                     <option value="all">All Statuses</option>
+                    <option value="due">Due</option>
+                    <option value="overdue">Overdue</option>
+                    <option value="awaiting">Awaiting verification</option>
                     <option value="paid">Paid</option>
-                    <option value="pending">Pending</option>
-                    <option value="unpaid">Unpaid</option>
-                    <option value="late">Late</option>
+                    <option value="paid_late">Paid late</option>
                 </select>
                 <div className="relative">
                     <Calendar className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-neutral-400 pointer-events-none" />
@@ -581,7 +586,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
 
                 <div className="p-4 flex items-center justify-between border-t border-neutral-100">
                     <p className="text-xs text-neutral-400">
-                        Showing {shownCount} of {statusFilter === 'unpaid' ? shownCount : payments.total + noBillRows.length} records
+                        Showing {shownCount} of {payments.total + noBillRows.length} records
                     </p>
                     <div className="flex gap-1">
                         {payments.links.map((link, i) => (
@@ -998,13 +1003,13 @@ function PaymentFormModal({
 
                     {isEdit && (
                         <div className="mt-3">
-                            <Field label="Payment status" hint="Unpaid bills past the due date are flagged as late automatically.">
+                            <Field label="Payment status" hint="Unpaid bills past the due date show as Overdue automatically.">
                                 <select
                                     value={data.status}
                                     onChange={(e) => setData('status', e.target.value as Payment['status'])}
                                     className={inputCls}
                                 >
-                                    <option value="pending">Pending</option>
+                                    <option value="pending">Unpaid (not yet paid)</option>
                                     <option value="paid">Paid (settled and verified)</option>
                                 </select>
                             </Field>

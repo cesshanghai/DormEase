@@ -1,7 +1,9 @@
+import { AddressPicker, SelectOrOther } from '@/components/apply-fields';
 import { RuleBlocks } from '@/components/contract-rules';
+import { COURSES, SCHOOLS } from '@/lib/apply-options';
 import { Head, Link, useForm } from '@inertiajs/react';
-import { ArrowLeft, Building2, Eye, EyeOff, LoaderCircle, Search } from 'lucide-react';
-import { FormEventHandler, ReactNode, useState } from 'react';
+import { ArrowLeft, Building2, LoaderCircle, Search } from 'lucide-react';
+import { FormEventHandler, ReactNode } from 'react';
 
 interface RoomOption {
     room_id: number;
@@ -30,38 +32,6 @@ function Field({ label, error, required, children }: { label: string; error?: st
     );
 }
 
-function PasswordInput({
-    value,
-    onChange,
-    autoComplete,
-}: {
-    value: string;
-    onChange: (e: { target: { value: string } }) => void;
-    autoComplete: string;
-}) {
-    const [show, setShow] = useState(false);
-
-    return (
-        <div className="relative">
-            <input
-                type={show ? 'text' : 'password'}
-                className={`${input} pr-11`}
-                value={value}
-                onChange={onChange}
-                autoComplete={autoComplete}
-            />
-            <button
-                type="button"
-                onClick={() => setShow((v) => !v)}
-                aria-label={show ? 'Hide password' : 'Show password'}
-                className="absolute right-3 top-1/2 -translate-y-1/2 text-neutral-500 hover:text-neutral-700"
-            >
-                {show ? <Eye className="h-4 w-4" /> : <EyeOff className="h-4 w-4" />}
-            </button>
-        </div>
-    );
-}
-
 function Section({ title, hint, children }: { title: string; hint?: string; children: ReactNode }) {
     return (
         <section className="rounded-2xl border border-neutral-200 bg-white p-5">
@@ -81,9 +51,6 @@ export default function Apply({ rooms, preferredRoom }: Props) {
         birth_date: '',
         mobile_number: '',
         email: '',
-        username: '',
-        password: '',
-        password_confirmation: '',
         address: '',
         father_name: '',
         father_contact: '',
@@ -167,36 +134,18 @@ export default function Apply({ rooms, preferredRoom }: Props) {
                         <input className={input} inputMode="tel" placeholder="09xx xxx xxxx" {...text('mobile_number')} />
                     </Field>
                     <div className="sm:col-span-2">
-                        <Field label="Email (optional, we’ll email you the result)" error={errors.email}>
-                            <input type="email" className={input} {...text('email')} />
+                        <Field label="Email (Gmail)" required error={errors.email}>
+                            <input type="email" className={input} {...text('email')} autoComplete="email" />
+                            <span className="block text-xs text-neutral-500 mt-1">
+                                Your username and temporary password will be sent to this email once you are approved.
+                            </span>
                         </Field>
                     </div>
                     <div className="sm:col-span-2">
                         <Field label="Permanent home address" required error={errors.address}>
-                            <input className={input} {...text('address')} autoComplete="street-address" />
+                            <AddressPicker onChange={(address) => setData('address', address)} />
                         </Field>
                     </div>
-                </Section>
-
-                <Section title="Create your account" hint="You’ll use these to log in once your application is approved.">
-                    <div className="sm:col-span-2">
-                        <Field label="Username" required error={errors.username}>
-                            <input
-                                className={input}
-                                value={data.username}
-                                onChange={(e) => setData('username', e.target.value.toLowerCase().replace(/\s/g, ''))}
-                                autoComplete="username"
-                                placeholder="e.g. juan.delacruz"
-                            />
-                        </Field>
-                    </div>
-                    <Field label="Password" required error={errors.password}>
-                        <PasswordInput {...text('password')} autoComplete="new-password" />
-                    </Field>
-                    <Field label="Confirm password" required error={errors.password_confirmation}>
-                        <PasswordInput {...text('password_confirmation')} autoComplete="new-password" />
-                    </Field>
-                    <p className="sm:col-span-2 text-xs text-neutral-500 -mt-1">At least 8 characters. Remember it, you’ll need it to log in.</p>
                 </Section>
 
                 <Section title="Parents / guardian" hint="Provide at least one parent. This is used as your emergency contact.">
@@ -216,10 +165,10 @@ export default function Apply({ rooms, preferredRoom }: Props) {
 
                 <Section title="School & health">
                     <Field label="Course" error={errors.course}>
-                        <input className={input} {...text('course')} />
+                        <SelectOrOther options={COURSES} placeholder="Select course" onChange={(v) => setData('course', v)} />
                     </Field>
                     <Field label="School" error={errors.school}>
-                        <input className={input} {...text('school')} />
+                        <SelectOrOther options={SCHOOLS} placeholder="Select school" onChange={(v) => setData('school', v)} />
                     </Field>
                     <div className="sm:col-span-2">
                         <Field label="Medical conditions (write “None” if none)" error={errors.medical_conditions}>

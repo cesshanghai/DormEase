@@ -5,7 +5,9 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Str;
+use Illuminate\Support\Carbon;
 
+/** @property Carbon|null $birth_date */
 class TenantApplication extends Model
 {
     protected $primaryKey = 'application_id';

@@ -8,7 +8,6 @@ use App\Models\TenantProfile;
 use App\Models\User;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
-use Illuminate\Support\Facades\Hash;
 use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -55,9 +54,7 @@ class ApplicationController extends Controller
             'gender' => ['required', Rule::in(['Male', 'Female'])],
             'birth_date' => ['required', 'date', 'before:today', 'after:1920-01-01'],
             'mobile_number' => ['required', 'string', 'max:20', 'regex:/^[0-9+\s-]+$/'],
-            'email' => ['nullable', 'email', 'max:255'],
-            'username' => ['required', 'string', 'min:4', 'max:30', 'regex:/^[a-z0-9._]+$/', 'unique:users,username'],
-            'password' => ['required', 'string', 'min:8', 'confirmed'],
+            'email' => ['required', 'email', 'max:255'],
             'address' => ['required', 'string', 'max:255'],
             'father_name' => ['nullable', 'string', 'max:150', 'required_without:mother_maiden_name'],
             'father_contact' => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\s-]+$/', 'required_with:father_name'],
@@ -71,8 +68,8 @@ class ApplicationController extends Controller
         ], [
             'father_name.required_without' => 'Enter your father or your mother (at least one parent/guardian).',
             'mother_maiden_name.required_without' => 'Enter your mother or your father (at least one parent/guardian).',
-            'username.regex' => 'Username can only use lowercase letters, numbers, dots and underscores.',
-            'username.unique' => 'That username is already taken. Please choose another.',
+            'email.required' => 'Please enter your email. Your login details will be sent there when you are approved.',
+            'address.required' => 'Please complete your address (province, city and barangay).',
             'agree.accepted' => 'Please confirm that you have read the house rules.',
         ]);
 
@@ -86,11 +83,6 @@ class ApplicationController extends Controller
             throw ValidationException::withMessages([
                 'mobile_number' => 'This mobile number or email is already registered with DormEase.',
             ]);
-        }
-
-        // Someone else is already waiting with the same username?
-        if (TenantApplication::where('status', 'pending')->where('username', $data['username'])->exists()) {
-            throw ValidationException::withMessages(['username' => 'That username is already taken. Please choose another.']);
         }
 
         // Already waiting for a decision?
@@ -112,11 +104,9 @@ class ApplicationController extends Controller
             ]);
         }
 
-        $passwordHash = Hash::make($data['password']);
-        unset($data['agree'], $data['password'], $data['password_confirmation']);
+        unset($data['agree']);
 
         $application = TenantApplication::create($data + [
-            'password_hash' => $passwordHash,
             'reference' => TenantApplication::newReference(),
             'status' => 'pending',
         ]);
@@ -151,7 +141,6 @@ class ApplicationController extends Controller
                     'name' => $found->full_name,
                     'status' => $found->status,
                     'room' => $found->room?->room_number,
-                    'username' => $found->status === 'approved' ? $found->username : null,
                     'remarks' => $found->status === 'rejected' ? $found->admin_remarks : null,
                     'submitted_at' => $found->created_at?->toISOString(),
                     'reviewed_at' => $found->reviewed_at?->toISOString(),

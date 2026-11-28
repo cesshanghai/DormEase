@@ -54,6 +54,19 @@ Route::post('/portal/apply', [ApplicationController::class, 'store'])
     ->middleware('throttle:5,10')
     ->name('portal.apply.store');
 
+// Address dropdown lists for the public application form
+Route::get('/portal/psgc/provinces', [PsgcController::class, 'provinces'])
+    ->middleware('throttle:60,1')
+    ->name('portal.psgc.provinces');
+
+Route::get('/portal/psgc/cities', [PsgcController::class, 'cities'])
+    ->middleware('throttle:60,1')
+    ->name('portal.psgc.cities');
+
+Route::get('/portal/psgc/barangays', [PsgcController::class, 'barangays'])
+    ->middleware('throttle:60,1')
+    ->name('portal.psgc.barangays');
+
 Route::get('/portal/apply/status', [ApplicationController::class, 'status'])
     ->middleware('throttle:20,1')
     ->name('portal.apply.status');

@@ -39,14 +39,17 @@ class PaymentController extends Controller
                 'tenant.user:user_id,full_name,username,contact_number',
                 'tenant.room:room_id,room_number',
             ])
-            ->when($request->filled('status'), function ($q) use ($request, $isLate) {
+            ->when($request->filled('status'), function ($q) use ($request, $isLate, $today) {
+                // Same labels as the table rows: Due / Overdue / Awaiting verification / Paid / Paid late.
+                $hasProof = fn (Builder $w) => $w->whereNotNull('proof_image_url')->where('proof_image_url', '!=', '');
+                $noProof = fn (Builder $w) => $w->where(fn ($n) => $n->whereNull('proof_image_url')->orWhere('proof_image_url', ''));
+
                 return match ($request->status) {
                     'paid' => $q->where('status', 'paid'),
-                    'pending' => $q->where('status', '!=', 'paid'),
-                    'late' => $q->where(function ($w) use ($isLate) {
-                        $w->where(fn ($u) => $isLate($u))
-                            ->orWhere(fn ($p) => $p->where('status', 'paid')->whereColumn('payment_date', '>', 'due_date'));
-                    }),
+                    'paid_late' => $q->where('status', 'paid')->whereColumn('payment_date', '>', 'due_date'),
+                    'awaiting' => $q->where('status', '!=', 'paid')->where($hasProof),
+                    'overdue' => $q->where($noProof)->where(fn ($u) => $isLate($u)),
+                    'due' => $q->where($noProof)->where('status', '!=', 'paid')->whereDate('due_date', '>=', $today),
                     default => $q,
                 };
             })

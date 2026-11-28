@@ -437,10 +437,10 @@ function CredentialsModal({ creds, onClose }: { creds: Credentials; onClose: () 
     return (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-[60]">
             <div className="bg-white rounded-2xl w-full max-w-md p-6">
-                <h2 className="text-lg font-semibold text-neutral-900 mb-1">{creds.full_name} is now a tenant</h2>
+                <h2 className="text-lg font-semibold text-neutral-900 mb-1">Email not sent</h2>
                 <p className="text-sm text-neutral-500 mb-4">
-                    Their account was created automatically. Give these login details when they come to sign the contract. The
-                    password is shown only once.
+                    {creds.full_name} is now a tenant, but we couldn’t email their login details. Please give these to them
+                    yourself. The password is shown only once.
                 </p>
                 <div className="rounded-xl bg-neutral-50 border border-neutral-200 p-4 space-y-2 text-sm mb-4">
                     <div className="flex justify-between">

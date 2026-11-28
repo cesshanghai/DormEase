@@ -13,7 +13,7 @@ use Illuminate\Notifications\Notification;
  */
 class TenantApplicationReviewed extends Notification
 {
-    public function __construct(private TenantApplication $application)
+    public function __construct(private TenantApplication $application, private ?string $username = null, private ?string $tempPassword = null)
     {
     }
 
@@ -25,18 +25,23 @@ class TenantApplicationReviewed extends Notification
     public function toMail(object $notifiable): MailMessage
     {
         $a = $this->application;
-        $trackUrl = url('/portal/apply/status?' . http_build_query(['reference' => $a->reference]));
+        // Always built from APP_URL (not from the admin's browser address), so the link works on the applicant's phone.
+        $baseUrl = rtrim(config('app.url'), '/');
 
         if ($a->status === 'approved') {
-            return (new MailMessage)
+            $mail = (new MailMessage)
                 ->subject('Your DormEase application was approved')
                 ->greeting("Hi {$a->first_name},")
-                ->line('Good news! Your tenant application has been approved.')
-                ->line('You can now proceed to the dormitory to sign your contract and complete your move-in.')
-                ->line("Your reference number: {$a->reference}")
-                ->line($a->username ? "You can log in with your username: {$a->username} and the password you created." : '')
-                ->action('View application status', $trackUrl)
-                ->line('Please bring a valid ID.');
+                ->line('Good news! Your tenant application has been approved and your tenant account is ready.')
+                ->line('Your login details:')
+                ->line("Username: {$this->username}")
+                ->line("Temporary password: {$this->tempPassword}")
+                ->action('Log in to DormEase', $baseUrl . '/login')
+                ->line('You will be asked to set your own password the first time you log in.')
+                ->line('Please proceed to the dormitory to sign your contract and complete your move-in. Bring a valid ID.')
+                ->line("Your reference number: {$a->reference}");
+
+            return $mail;
         }
 
         $mail = (new MailMessage)
