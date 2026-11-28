@@ -254,8 +254,8 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                         <p className="text-xs text-neutral-500">Creates one bill for every Active resident. Residents who already have a bill that month are skipped.</p>
                     </div>
                 </div>
-                <div className="flex flex-wrap items-end gap-3">
-                    <label className="text-xs font-medium text-neutral-600">
+                <div className="grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap">
+                    <label className="min-w-0 text-xs font-medium text-neutral-600">
                         Billing month
                         <input
                             type="month"
@@ -264,28 +264,28 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                                 setBillMonth(e.target.value);
                                 if (e.target.value) setBillDue(`${e.target.value}-01`);
                             }}
-                            className="mt-1 block rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                            className="mt-1 block w-full min-w-0 rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
                         />
                     </label>
-                    <label className="text-xs font-medium text-neutral-600">
+                    <label className="min-w-0 text-xs font-medium text-neutral-600">
                         Due date
                         <input
                             type="date"
                             value={billDue}
                             onChange={(e) => setBillDue(e.target.value)}
-                            className="mt-1 block rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                            className="mt-1 block w-full min-w-0 rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
                         />
                     </label>
                     <button
                         onClick={() => setModal({ type: 'generate' })}
                         disabled={!billMonth || !billDue}
-                        className="flex items-center gap-1.5 rounded-lg bg-[#862846] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#6f1f3a] disabled:opacity-50"
+                        className="flex items-center justify-center gap-1.5 rounded-lg bg-[#862846] px-4 py-2.5 text-sm font-medium text-white hover:bg-[#6f1f3a] disabled:opacity-50"
                     >
                         <CalendarPlus className="h-4 w-4" /> Generate Billing
                     </button>
                     <button
                         onClick={() => setModal({ type: 'utility' })}
-                        className="flex items-center gap-1.5 rounded-lg border border-[#862846] bg-white px-4 py-2.5 text-sm font-medium text-[#862846] hover:bg-rose-50"
+                        className="flex items-center justify-center gap-1.5 rounded-lg border border-[#862846] bg-white px-4 py-2.5 text-sm font-medium text-[#862846] hover:bg-rose-50"
                     >
                         <Zap className="h-4 w-4" /> Utility Bill
                     </button>

@@ -10,6 +10,7 @@ import {
     LayoutDashboard,
     LogOut,
     Megaphone,
+    Menu,
     Settings,
     ShieldCheck,
     User,
@@ -205,7 +206,7 @@ function NotificationBell() {
             </button>
 
             {open && (
-                <div className="absolute right-0 mt-2 w-96 max-w-[calc(100vw-2rem)] bg-white rounded-xl border border-neutral-200 shadow-lg z-40 overflow-hidden">
+                <div className="absolute right-0 mt-2 w-96 max-w-[calc(100vw-2rem)] max-sm:fixed max-sm:inset-x-4 max-sm:right-auto max-sm:top-[4.25rem] max-sm:mt-0 max-sm:w-auto max-sm:max-w-none bg-white rounded-xl border border-neutral-200 shadow-lg z-40 overflow-hidden">
                     <div className="flex items-center justify-between px-4 py-3 border-b border-neutral-100">
                         <p className="text-sm font-semibold text-neutral-900">
                             Notifications
@@ -330,13 +331,113 @@ export default function AdminLayout({
     const { props, url } = usePage<{ auth: { user: AuthUser } }>();
     const user = props.auth?.user;
 
+    // Phone/tablet: the sidebar is a slide-in menu opened from the header button.
+    const [navOpen, setNavOpen] = useState(false);
+    useEffect(() => setNavOpen(false), [url]); // close it after tapping a link
+
+    // Phones show table rows as cards: give every cell the name of its column.
+    useEffect(() => {
+        const label = () => {
+            document.querySelectorAll<HTMLTableElement>('.admin-shell main table').forEach((table) => {
+                const heads = Array.from(table.querySelectorAll('thead th')).map((th) => th.textContent?.trim() ?? '');
+                if (!heads.length) return;
+                table.querySelectorAll('tbody tr').forEach((tr) => {
+                    Array.from(tr.children).forEach((cell, i) => {
+                        const td = cell as HTMLTableCellElement;
+                        if (td.colSpan > 1) return;
+                        const name = heads[i] ?? '';
+                        td.setAttribute('data-label', name.toLowerCase() === 'actions' ? '' : name);
+                    });
+                });
+            });
+        };
+
+        label();
+        const main = document.querySelector('.admin-shell main');
+        if (!main) return;
+        let frame = 0;
+        const observer = new MutationObserver(() => {
+            cancelAnimationFrame(frame);
+            frame = requestAnimationFrame(label);
+        });
+        observer.observe(main, { childList: true, subtree: true });
+        return () => {
+            observer.disconnect();
+            cancelAnimationFrame(frame);
+        };
+    }, []);
+
+    // Slightly larger text on desktop only (all sizes are rem-based). Phones and tablets keep the normal size.
+    useEffect(() => {
+        const root = document.documentElement;
+        const previous = root.style.fontSize;
+        const desktop = window.matchMedia('(min-width: 1024px)');
+        const apply = () => {
+            root.style.fontSize = desktop.matches ? '106.25%' : ''; // 17px instead of 16px; change this number to adjust
+        };
+        apply();
+        desktop.addEventListener('change', apply);
+        return () => {
+            desktop.removeEventListener('change', apply);
+            root.style.fontSize = previous;
+        };
+    }, []);
+
     return (
-        // FIX 1: h-screen + overflow-hidden (dati: min-h-screen)
-        <div className="h-screen flex overflow-hidden bg-neutral-50">
-            {/* Sidebar */}
+        <div className="admin-shell h-screen flex overflow-hidden">
+            <style>{`
+                /* Page background: off-white. Cards and tables stay white (bg-white) on top of it.
+                   Borders use the default Tailwind greys (neutral-200 / neutral-100). */
+                .admin-shell { background-color: #fafafa; }
+
+                /* Tablets: tables scroll sideways instead of overflowing the page */
+                @media screen and (min-width: 768px) and (max-width: 1023px) {
+                    .admin-shell main table { display: block; max-width: 100%; overflow-x: auto; white-space: nowrap; }
+                }
+                /* Phones: every table row becomes a card (labels come from the column headers) */
+                @media screen and (max-width: 767px) {
+                    .admin-shell main table, .admin-shell main tbody { display: block; width: 100%; }
+                    .admin-shell main thead { display: none; }
+                    .admin-shell main tbody tr {
+                        display: block; margin: 0 0 0.75rem; padding: 0.85rem 1rem;
+                        border: 1px solid #d9bcc5; border-radius: 0.9rem; background: #f6eaed;
+                    }
+                    .admin-shell main tbody td {
+                        display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.5rem; align-items: start;
+                        padding: 0.4rem 0; border: 0; white-space: normal; text-align: left;
+                    }
+                    .admin-shell main tbody td::before {
+                        content: attr(data-label); font-size: 0.7rem; text-transform: uppercase;
+                        letter-spacing: 0.04em; color: #ad94a1; padding-top: 0.15rem;
+                    }
+                    .admin-shell main tbody td > * { grid-column: 2; }
+                    /* first cell = the card title, no label; actions = a row of buttons, no label */
+                    .admin-shell main tbody td:first-child { display: block; padding: 0 0 0.6rem; margin-bottom: 0.35rem; border-bottom: 1px solid #e3c9d1; }
+                    .admin-shell main tbody td:first-child::before,
+                    .admin-shell main tbody td[data-label=""]::before,
+                    .admin-shell main tbody td:not([data-label])::before { display: none; }
+                    .admin-shell main tbody td[data-label=""],
+                    .admin-shell main tbody td:not([data-label]) { display: block; padding-top: 0.6rem; }
+                    .admin-shell main tbody td > * { max-width: 100%; }
+                }
+                /* Phones: rows of title + buttons wrap onto a second line instead of being squeezed */
+                @media screen and (max-width: 639px) {
+                    .admin-shell main .justify-between { flex-wrap: wrap; row-gap: 0.75rem; }
+                }
+                /* Mobile browsers: use the visible height (the address bar would hide the bottom) */
+                @supports (height: 100dvh) {
+                    .admin-shell, .admin-shell > aside, .admin-shell > div:last-child { height: 100dvh; }
+                }
+            `}</style>
+
+            {/* Dim the page behind the menu on phones/tablets */}
+            {navOpen && <div className="fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setNavOpen(false)} />}
+
+            {/* Sidebar: always visible on desktop, slide-in menu on phones/tablets */}
             <aside
-                // FIX 2: h-screen + overflow-y-auto
-                className="w-64 shrink-0 h-screen overflow-y-auto flex flex-col text-white p-5"
+                className={`fixed inset-y-0 left-0 z-50 w-64 shrink-0 h-screen overflow-y-auto flex flex-col text-white p-5 transition-transform duration-200 lg:static lg:z-auto lg:translate-x-0 ${
+                    navOpen ? 'translate-x-0' : '-translate-x-full'
+                }`}
                 style={{ background: 'linear-gradient(180deg, #4a1226 0%, #6f1f3a 60%, #862846 100%)' }}
             >
                 <div className="mb-1">
@@ -405,22 +506,35 @@ export default function AdminLayout({
                 </Link>
             </aside>
 
-            {/* Main */}
-            {/* FIX 3: h-screen para ang <main> lang ang mag-scroll */}
+            {/* Main: only <main> scrolls */}
             <div className="flex-1 flex flex-col min-w-0 h-screen">
-                <header className="relative z-30 h-16 shrink-0 border-b border-neutral-200 bg-white flex items-center justify-between px-8">
-                    <div className="text-sm text-neutral-500">
-                        Dormitory <span className="mx-1 text-neutral-300">/</span>
-                        <span className="text-[#862846] font-medium">{breadcrumb}</span>
+                <header className="relative z-30 h-16 shrink-0 border-b border-neutral-200 bg-white flex items-center justify-between px-4 md:px-8">
+                    <div className="flex min-w-0 items-center gap-3 text-sm text-neutral-500">
+                        <button
+                            type="button"
+                            onClick={() => setNavOpen(true)}
+                            aria-label="Open menu"
+                            className="-ml-1 rounded-lg p-2 text-[#862846] hover:bg-rose-50 lg:hidden"
+                        >
+                            <Menu className="h-5 w-5" />
+                        </button>
+                        <div className="truncate">
+                            <span className="hidden sm:inline">
+                                Dormitory <span className="mx-1 text-neutral-300">/</span>
+                            </span>
+                            <span className="text-[#862846] font-medium">{breadcrumb}</span>
+                        </div>
                     </div>
-                    <div className="flex items-center gap-3 text-sm text-neutral-500">
-                        <span>{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</span>
+                    <div className="flex shrink-0 items-center gap-3 text-sm text-neutral-500">
+                        <span className="hidden md:inline">
+                            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}
+                        </span>
                         <NotificationBell />
                         <AvatarMenu user={user} />
                     </div>
                 </header>
 
-                <main className="flex-1 p-8 overflow-y-auto">{children}</main>
+                <main className="flex-1 p-4 md:p-6 lg:p-8 overflow-y-auto">{children}</main>
             </div>
         </div>
     );
