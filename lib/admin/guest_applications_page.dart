@@ -1473,7 +1473,9 @@ class _MoveInDialogState extends State<_MoveInDialog> {
       builder: (context) => AlertDialog(
         title: const Text('Confirm actual move-in?'),
         content: Text(
-          'You are confirming that ${widget.application.fullName} has actually moved into Room ${_room!.roomNumber}, Bed $_bedNumber. This creates and activates their tenant account.',
+          'You are confirming that ${widget.application.fullName} has actually moved into Room ${_room!.roomNumber}, Bed $_bedNumber. '
+          'If their move-in date is today or in the past, their tenant account will be activated immediately. '
+          'If the move-in date is in the future, their account will be created as Pending and activated automatically on that date — or you can activate it early from the Tenants page.',
         ),
         actions: [
           TextButton(
