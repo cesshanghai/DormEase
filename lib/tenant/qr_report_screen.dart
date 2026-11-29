@@ -31,7 +31,7 @@ class _QrReportScreenState extends State<QrReportScreen> {
   }
 
   /// The room id in a room QR code, or null if this isn't a room code.
-  /// Works for  https://site/#/portal/room/<id>  and  https://site/portal/room/<id>
+  /// Works for `https://site/#/portal/room/<id>` and `https://site/portal/room/<id>`
   /// (also with "/info" or a "?query" after the id).
   String? _roomIdFrom(String raw) {
     final text = raw.trim();
@@ -95,7 +95,7 @@ class _QrReportScreenState extends State<QrReportScreen> {
           MobileScanner(
             controller: _controller,
             onDetect: _onDetect,
-            errorBuilder: (context, error, child) => const Center(
+            errorBuilder: (context, error) => const Center(
               child: Padding(
                 padding: EdgeInsets.all(24),
                 child: Text(
@@ -107,46 +107,67 @@ class _QrReportScreenState extends State<QrReportScreen> {
             ),
           ),
           Center(
-            child: Container(
-              width: 240,
-              height: 240,
-              decoration: BoxDecoration(
-                border: Border.all(color: Colors.white, width: 3),
-                borderRadius: BorderRadius.circular(20),
-              ),
+            child: LayoutBuilder(
+              builder: (context, constraints) {
+                final frameSize =
+                    (constraints.biggest.shortestSide * .68).clamp(0.0, 260.0);
+                return Container(
+                  width: frameSize,
+                  height: frameSize,
+                  decoration: BoxDecoration(
+                    border: Border.all(color: Colors.white, width: 2.5),
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                );
+              },
             ),
           ),
           Positioned(
             left: 20,
             right: 20,
             bottom: 28,
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _message ??
-                      'Point the camera at the QR code on your room door.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                      color: _message == null
-                          ? Colors.white
-                          : const Color(0xFFFFB3C6),
-                      fontSize: 14),
-                ),
-                const SizedBox(height: 14),
-                OutlinedButton(
-                  style: OutlinedButton.styleFrom(
-                    foregroundColor: Colors.white,
-                    side: const BorderSide(color: Colors.white54),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 480),
+                child: Container(
+                  padding: const EdgeInsets.all(16),
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: .58),
+                    borderRadius: BorderRadius.circular(16),
+                    border: Border.all(color: Colors.white24),
                   ),
-                  onPressed: () => Navigator.pushReplacement(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) =>
-                              ReportIssueScreen(tenant: widget.tenant))),
-                  child: const Text('Report without scanning'),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        _message ??
+                            'Point the camera at the QR code on your room door.',
+                        textAlign: TextAlign.center,
+                        style: TextStyle(
+                            color: _message == null
+                                ? Colors.white
+                                : const Color(0xFFFFB3C6),
+                            fontSize: 14,
+                            height: 1.4),
+                      ),
+                      const SizedBox(height: 12),
+                      OutlinedButton(
+                        style: OutlinedButton.styleFrom(
+                          foregroundColor: Colors.white,
+                          side: const BorderSide(color: Colors.white54),
+                          minimumSize: const Size.fromHeight(44),
+                        ),
+                        onPressed: () => Navigator.pushReplacement(
+                            context,
+                            MaterialPageRoute(
+                                builder: (_) =>
+                                    ReportIssueScreen(tenant: widget.tenant))),
+                        child: const Text('Report without scanning'),
+                      ),
+                    ],
+                  ),
                 ),
-              ],
+              ),
             ),
           ),
         ],

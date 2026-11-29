@@ -7,15 +7,15 @@ import '../core/theme.dart';
 
 /// Shared building blocks for the redesigned admin pages (Payments, ...).
 
-const kPinkBg = Color(0xFFFFF1F2);
-const kLineColor = Color(0xFFE5E5E5);
-const kButtonGradient = LinearGradient(colors: [Color(0xFFB5395B), kMaroon]);
+const kPinkBg = kBrandTint;
+const kLineColor = kBorder;
+const kButtonGradient = LinearGradient(colors: [kBrandRedLight, kMaroon]);
 const kHintStyle = TextStyle(color: Color(0xFF9CA3AF), fontSize: 14);
 
 InputDecoration fieldDecoration(
     {String? hint, bool enabled = true, Widget? suffix}) {
   OutlineInputBorder b(Color c) => OutlineInputBorder(
-      borderRadius: BorderRadius.circular(10),
+      borderRadius: BorderRadius.circular(DmRadius.control),
       borderSide: BorderSide(color: c));
   return InputDecoration(
     hintText: hint,
@@ -23,11 +23,11 @@ InputDecoration fieldDecoration(
     isDense: true,
     suffixIcon: suffix,
     filled: true,
-    fillColor: enabled ? Colors.white : const Color(0xFFF1F1F1),
-    contentPadding: const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
-    border: b(const Color(0xFFD4D4D4)),
-    enabledBorder: b(const Color(0xFFD4D4D4)),
-    disabledBorder: b(const Color(0xFFE5E5E5)),
+    fillColor: enabled ? kSurface : const Color(0xFFF3F4F6),
+    contentPadding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
+    border: b(kBorder),
+    enabledBorder: b(kBorder),
+    disabledBorder: b(kBorder),
     focusedBorder: b(kMaroon),
   );
 }
@@ -117,10 +117,10 @@ class GradientButton extends StatelessWidget {
         child: Ink(
           height: height,
           decoration: BoxDecoration(
-              gradient: kButtonGradient,
-              borderRadius: BorderRadius.circular(12)),
+              color: kMaroon,
+              borderRadius: BorderRadius.circular(DmRadius.control)),
           child: InkWell(
-            borderRadius: BorderRadius.circular(12),
+            borderRadius: BorderRadius.circular(DmRadius.control),
             onTap: onPressed,
             child: Center(
               child: busy
@@ -164,12 +164,12 @@ class FilterDropdown extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Container(
-      height: 46,
-      padding: const EdgeInsets.symmetric(horizontal: 14),
+      height: 44,
+      padding: const EdgeInsets.symmetric(horizontal: 12),
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: const Color(0xFFD4D4D4)),
+        color: kSurface,
+        borderRadius: BorderRadius.circular(DmRadius.control),
+        border: Border.all(color: kBorder),
       ),
       child: DropdownButtonHideUnderline(
         child: DropdownButton<String>(
@@ -177,7 +177,7 @@ class FilterDropdown extends StatelessWidget {
           items: items,
           onChanged: onChanged,
           style: const TextStyle(fontSize: 14, color: Colors.black87),
-          borderRadius: BorderRadius.circular(12),
+          borderRadius: BorderRadius.circular(DmRadius.control),
         ),
       ),
     );
@@ -217,13 +217,13 @@ class PagerBar extends StatelessWidget {
               height: 34,
               alignment: Alignment.center,
               decoration: BoxDecoration(
-                  color: i == page ? kMaroon : Colors.transparent,
-                  borderRadius: BorderRadius.circular(8)),
+                  color: i == page ? kBrandTint : Colors.transparent,
+                  borderRadius: BorderRadius.circular(DmRadius.control)),
               child: Text('${i + 1}',
                   style: TextStyle(
                       fontSize: 12.5,
                       fontWeight: FontWeight.w600,
-                      color: i == page ? Colors.white : Colors.black54)),
+                      color: i == page ? kMaroonDark : kTextSecondary)),
             ),
           ),
         ),

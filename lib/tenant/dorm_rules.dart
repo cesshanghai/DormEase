@@ -337,4 +337,9 @@ class DormRules {
           'Itanong mo sa akin ang alinman dito para sa detalye (halimbawa "penalty sa late" o "bisita").',
     ),
   ];
+
+  /// Existing source text shown to prospective tenants. Keep the version label
+  /// aligned with the server-side accepted-rules contract.
+  static const applicationVersion = 'dormease_rules_current_v1';
+  static const applicationRules = <DormRule>[damageCost, ..._rules];
 }

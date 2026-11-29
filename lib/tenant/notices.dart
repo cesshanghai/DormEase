@@ -20,16 +20,49 @@ class Notice {
 
 /// Notifications derived from the resident's own bills: admin reminders,
 /// rejected proofs, and overdue bills. Newest first.
-List<Notice> buildBillNotices(List<Bill> bills) {
+String reminderForCurrentRoom(Bill bill, String? currentRoomNumber) {
+  final reminder = bill.reminderMessage ?? '';
+  final previousRoom = bill.roomNumber.trim();
+  final currentRoom = currentRoomNumber?.trim() ?? '';
+  if (reminder.isEmpty ||
+      previousRoom.isEmpty ||
+      currentRoom.isEmpty ||
+      previousRoom == currentRoom) {
+    return reminder;
+  }
+  // Admin reminders use this exact room phrase. Replace only that snapshot
+  // segment for display; the bill and its financial/audit history stay intact.
+  return reminder.replaceFirst('for $previousRoom ', 'for $currentRoom ');
+}
+
+List<Notice> buildBillNotices(
+  List<Bill> bills, {
+  String? currentRoomNumber,
+}) {
   final out = <Notice>[];
-  for (final b in bills.where((b) => !b.isPaid && !b.hasProof)) {
+  for (final b in bills.where((b) => b.state == BillState.needsReview)) {
+    out.add(Notice(
+      icon: Icons.help_outline,
+      bg: const Color(0xFFE5E7EB),
+      fg: const Color(0xFF4B5563),
+      title: 'Billing status needs review',
+      body:
+          'The bill status cannot be confirmed. Contact the dorm admin before paying.',
+      time: b.dueDate,
+    ));
+  }
+  for (final b in bills.where((b) =>
+      !b.isSettled &&
+      !b.isCancelled &&
+      !b.hasProof &&
+      b.state != BillState.needsReview)) {
     if (b.reminderMessage != null && b.reminderSentAt != null) {
       out.add(Notice(
         icon: Icons.notifications_active_outlined,
         bg: const Color(0xFFFFF1F2),
         fg: const Color(0xFFE11D48),
         title: 'Payment reminder',
-        body: b.reminderMessage!,
+        body: reminderForCurrentRoom(b, currentRoomNumber),
         time: b.reminderSentAt,
       ));
     }
@@ -43,14 +76,25 @@ List<Notice> buildBillNotices(List<Bill> bills) {
         time: b.proofSubmittedAt,
       ));
     }
-    if (b.state == BillState.overdue) {
+    if (b.state == BillState.overdue ||
+        b.state == BillState.overduePartiallyPaid) {
       out.add(Notice(
         icon: Icons.schedule,
         bg: const Color(0xFFFEF3C7),
         fg: const Color(0xFFD97706),
         title: 'Rent overdue',
         body:
-            '${money(b.amount)} was due on ${fmtDate(b.dueDate)} (${b.daysLate} days late).',
+            '${money(b.outstandingBalance)} remains due since ${fmtDate(b.dueDate)} (${b.daysLate} days late).',
+        time: b.dueDate,
+      ));
+    } else if (b.state == BillState.gracePeriod) {
+      out.add(Notice(
+        icon: Icons.schedule_outlined,
+        bg: const Color(0xFFFEF3C7),
+        fg: const Color(0xFFD97706),
+        title: 'Rent grace period',
+        body:
+            '${money(b.outstandingBalance)} remains due. No late fee applies during the 7-day grace period.',
         time: b.dueDate,
       ));
     }
@@ -58,4 +102,89 @@ List<Notice> buildBillNotices(List<Bill> bills) {
   out.sort(
       (a, b) => (b.time ?? DateTime(2000)).compareTo(a.time ?? DateTime(2000)));
   return out;
+}
+
+/// Current lifecycle state is derived from each tenant-owned maintenance
+/// record. The timestamps are written by the existing Admin/Staff callables.
+List<Notice> buildMaintenanceNotices(List<Maintenance> requests) {
+  final notices = <Notice>[];
+  for (final request in requests) {
+    final (title, body, time) = switch (request.status) {
+      'pending' => (
+          'Maintenance request received',
+          'Your ${request.category} request has been received.',
+          request.createdAt,
+        ),
+      'assigned' => (
+          'Maintenance staff assigned',
+          'Staff has been assigned to your ${request.category} request.',
+          request.assignedAt ?? request.createdAt,
+        ),
+      'in_progress' => (
+          'Maintenance work started',
+          'Work has started on your ${request.category} request.',
+          request.workStartedAt ?? request.createdAt,
+        ),
+      'pending_admin_verification' => (
+          'Maintenance work submitted for review',
+          'The completed ${request.category} work is awaiting Admin review.',
+          request.completionSubmittedAt ?? request.createdAt,
+        ),
+      'correction_requested' => (
+          'Maintenance correction requested',
+          request.adminFeedback?.trim().isNotEmpty == true
+              ? request.adminFeedback!.trim()
+              : 'Admin requested a correction to your ${request.category} request.',
+          request.reviewedAt ?? request.createdAt,
+        ),
+      'resolved' => (
+          'Maintenance request resolved',
+          'Your ${request.category} request has been reviewed and resolved.',
+          request.resolvedAt ?? request.createdAt,
+        ),
+      _ => (null, null, null),
+    };
+    if (title == null || body == null) continue;
+    notices.add(Notice(
+      icon: Icons.build_outlined,
+      bg: request.status == 'correction_requested'
+          ? const Color(0xFFFFF1F2)
+          : const Color(0xFFE0F2FE),
+      fg: request.status == 'correction_requested'
+          ? const Color(0xFFE11D48)
+          : const Color(0xFF0284C7),
+      title: title,
+      body: body,
+      time: time,
+    ));
+  }
+  return notices;
+}
+
+/// Combines whichever tenant notification feeds loaded successfully. A failed
+/// feed is represented by null so it cannot hide results from the other feed.
+List<Notice> buildTenantNotifications({
+  List<Bill>? bills,
+  List<Announcement>? announcements,
+  List<Maintenance>? maintenance,
+  String? currentRoomNumber,
+}) {
+  final notices = <Notice>[
+    if (bills != null)
+      ...buildBillNotices(bills, currentRoomNumber: currentRoomNumber),
+    if (maintenance != null) ...buildMaintenanceNotices(maintenance),
+    for (final announcement
+        in (announcements ?? const <Announcement>[]).take(10))
+      Notice(
+        icon: Icons.campaign_outlined,
+        bg: const Color(0xFFF1F5F9),
+        fg: const Color(0xFF334155),
+        title: announcement.title,
+        body: announcement.message,
+        time: announcement.postedAt,
+      ),
+  ];
+  notices.sort(
+      (a, b) => (b.time ?? DateTime(2000)).compareTo(a.time ?? DateTime(2000)));
+  return notices;
 }

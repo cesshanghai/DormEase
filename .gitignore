@@ -13,6 +13,10 @@ build/
 
 # Firebase local cache
 .firebase/
+.firebase-emulator-config/
+firebase-debug.log
+firestore-debug.log
+.firebase-emulator-test.log
 
 # Firebase configuration
 android/app/google-services.json

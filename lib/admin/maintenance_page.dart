@@ -4,6 +4,7 @@ import 'dart:typed_data';
 import 'package:cloud_firestore/cloud_firestore.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:intl/intl.dart';
 
 import '../core/models.dart';
 import '../core/services/classifier.dart';
@@ -121,8 +122,10 @@ class _MaintenancePageState extends State<MaintenancePage> {
   Future<void> _logWorkOrder() async {
     final rooms = await Db.rooms().first;
     final tenants = await Db.tenants().first;
-    final staff =
-        (await Db.staff().first).where((s) => s.status == 'active').toList();
+    final staff = (await Db.staff().first)
+        .where((s) =>
+            s.status == 'active' && s.authUid != null && !s.deletionPending)
+        .toList();
     if (!mounted) return;
     if (rooms.isEmpty) {
       toast(context, 'Add a room first (Rooms page).');
@@ -143,10 +146,27 @@ class _MaintenancePageState extends State<MaintenancePage> {
       stream: Db.allMaintenance(),
       builder: (context, snap) {
         if (snap.hasError) {
-          return const Center(child: Text('Could not load requests.'));
+          return Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 520),
+              child: _maintenanceState(
+                icon: Icons.error_outline,
+                title: 'Maintenance requests unavailable',
+                message:
+                    'We could not load requests right now. Try again shortly.',
+                color: kError,
+              ),
+            ),
+          );
         }
         if (!snap.hasData) {
-          return const Center(child: CircularProgressIndicator());
+          return const Center(
+            child: SizedBox(
+              width: 28,
+              height: 28,
+              child: CircularProgressIndicator(strokeWidth: 2.5),
+            ),
+          );
         }
 
         final q = _search.text.trim().toLowerCase();
@@ -183,13 +203,15 @@ class _MaintenancePageState extends State<MaintenancePage> {
         final olderCount = resolvedAll.length - resolvedRecent.length;
 
         return ListView(
-          padding: const EdgeInsets.all(32),
+          padding: EdgeInsets.all(
+            MediaQuery.sizeOf(context).width < 700 ? 16 : 24,
+          ),
           children: [
             if (_flash != null)
               FlashBanner(_flash!,
                   onClose: () => setState(() => _flash = null)),
             PageHero(
-              eyebrow: 'Tenant Inventory',
+              eyebrow: 'Facilities Operations',
               eyebrowIcon: Icons.apartment_outlined,
               title: 'Maintenance Requests',
               subtitle: 'Resolve room issues and repairs submitted by tenants.',
@@ -201,11 +223,63 @@ class _MaintenancePageState extends State<MaintenancePage> {
             ),
             _filterBar(fresh.length, working.length, resolved.length),
             const SizedBox(height: 16),
-            _board(fresh, working, resolved, olderCount),
+            if (snap.data!.isEmpty)
+              _maintenanceState(
+                icon: Icons.handyman_outlined,
+                title: 'No maintenance requests yet',
+                message: 'New tenant and staff requests will appear here.',
+                color: kTextSecondary,
+              )
+            else if (visible.isEmpty)
+              _maintenanceState(
+                icon: Icons.search_off_outlined,
+                title: 'No matching requests',
+                message:
+                    'Try another search term or clear the category filter.',
+                color: kTextSecondary,
+                action: TextButton.icon(
+                  onPressed: _clearFilters,
+                  icon: const Icon(Icons.filter_alt_off_outlined, size: 18),
+                  label: const Text('Clear filters'),
+                ),
+              )
+            else
+              _board(fresh, working, resolved, olderCount),
           ],
         );
       },
     );
+  }
+
+  Widget _maintenanceState({
+    required IconData icon,
+    required String title,
+    required String message,
+    required Color color,
+    Widget? action,
+  }) =>
+      AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 36),
+        child: Column(
+          children: [
+            Icon(icon, size: 30, color: color),
+            const SizedBox(height: 10),
+            Text(title,
+                textAlign: TextAlign.center,
+                style:
+                    const TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 5),
+            Text(message,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: kTextSecondary, height: 1.4)),
+            if (action != null) ...[const SizedBox(height: 10), action],
+          ],
+        ),
+      );
+
+  void _clearFilters() {
+    _search.clear();
+    setState(() => _category = null);
   }
 
   // ------------------------------------------------------------ filter bar
@@ -273,6 +347,12 @@ class _MaintenancePageState extends State<MaintenancePage> {
             color: _catStyle(c).color,
             selected: _category == c,
             onTap: () => setState(() => _category = _category == c ? null : c),
+          ),
+        if (_category != null || _search.text.isNotEmpty)
+          TextButton.icon(
+            onPressed: _clearFilters,
+            icon: const Icon(Icons.filter_alt_off_outlined, size: 17),
+            label: const Text('Clear'),
           ),
       ],
     );
@@ -425,8 +505,17 @@ class _MaintenancePageState extends State<MaintenancePage> {
                     color: Colors.black45,
                     letterSpacing: 0.4)),
             const Spacer(),
-            if (urgent) const Pill('URGENT', bg: Color(0xFFFFE4E6), fg: _kRose),
+            Pill(
+              m.priority.toUpperCase(),
+              bg: urgent ? const Color(0xFFFFE4E6) : const Color(0xFFF1F3F5),
+              fg: urgent ? _kRose : const Color(0xFF52616B),
+            ),
           ]),
+          const SizedBox(height: 6),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: _statusPill(m),
+          ),
           const SizedBox(height: 8),
           Align(
               alignment: Alignment.centerLeft,
@@ -500,14 +589,25 @@ class _MaintenancePageState extends State<MaintenancePage> {
                 ),
               ),
             const Spacer(),
-            if (m.status != 'resolved')
+            if (m.status == 'pending_admin_verification')
+              ActionIcon(
+                  icon: Icons.fact_check_outlined,
+                  tooltip: 'Review Staff completion',
+                  color: const Color(0xFF0284C7),
+                  onPressed: () => _reviewCompletion(m)),
+            if (const {
+              'pending',
+              'assigned',
+              'in_progress',
+              'correction_requested',
+            }.contains(m.status))
               ActionIcon(
                   icon: Icons.person_add_alt_1_outlined,
                   tooltip: m.assignedName == null
                       ? 'Assign staff'
                       : 'Reassign staff',
                   onPressed: () => _assign(m)),
-            if (m.status != 'resolved')
+            if (m.assignedTo == null && m.status == 'pending')
               ActionIcon(
                   icon: Icons.check_circle_outline,
                   tooltip: 'Mark resolved',
@@ -524,6 +624,81 @@ class _MaintenancePageState extends State<MaintenancePage> {
     );
   }
 
+  Widget _statusPill(Maintenance maintenance) {
+    final color = switch (maintenance.status) {
+      'assigned' => const Color(0xFF2563EB),
+      'in_progress' => _kAmber,
+      'pending_admin_verification' => const Color(0xFF0284C7),
+      'correction_requested' => _kRose,
+      'resolved' => _kGreen,
+      'pending' => _kRose,
+      _ => Colors.black54,
+    };
+    return Pill(maintenance.statusLabel, bg: color.withAlpha(24), fg: color);
+  }
+
+  Future<void> _reviewCompletion(Maintenance m) async {
+    final decision = await showDialog<String>(
+      context: context,
+      builder: (_) => _MaintenanceReviewDialog(maintenance: m),
+    );
+    if (decision == null || !mounted) return;
+    var feedback = '';
+    if (decision == 'request_correction') {
+      final controller = TextEditingController();
+      feedback = await showDialog<String>(
+            context: context,
+            builder: (dialogContext) => AlertDialog(
+              title: const Text('Request correction'),
+              content: TextField(
+                controller: controller,
+                minLines: 2,
+                maxLines: 4,
+                decoration: const InputDecoration(
+                  labelText: 'What should Staff correct?',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              actions: [
+                TextButton(
+                    onPressed: () => Navigator.pop(dialogContext),
+                    child: const Text('Cancel')),
+                FilledButton(
+                  onPressed: () =>
+                      Navigator.pop(dialogContext, controller.text.trim()),
+                  child: const Text('Send feedback'),
+                ),
+              ],
+            ),
+          ) ??
+          '';
+      controller.dispose();
+      if (feedback.trim().isEmpty) {
+        if (mounted) {
+          toast(context, 'Add feedback before requesting a correction.');
+        }
+        return;
+      }
+    }
+    try {
+      await Db.reviewMaintenanceCompletion(
+        jobId: m.id,
+        decision: decision,
+        feedback: feedback,
+      );
+      if (mounted) {
+        _showFlash(decision == 'approve'
+            ? '${m.ticket} verified and resolved.'
+            : 'Correction requested for ${m.ticket}.');
+      }
+    } catch (_) {
+      if (mounted) {
+        toast(context,
+            'Could not review this work. Refresh the request and try again.');
+      }
+    }
+  }
+
   // ------------------------------------------------------------ actions
   Future<void> _resolve(Maintenance m) async {
     final ok = await confirmDialog(context,
@@ -531,8 +706,12 @@ class _MaintenancePageState extends State<MaintenancePage> {
         message: '${m.ticket} · ${m.category} · ${_roomLabel(m.roomNumber)}',
         yes: 'Resolve');
     if (!ok) return;
-    await Db.resolveMaintenance(m.id);
-    if (mounted) _showFlash('${m.ticket} marked as resolved.');
+    try {
+      await Db.resolveMaintenance(m.id);
+      if (mounted) _showFlash('${m.ticket} marked as resolved.');
+    } catch (_) {
+      if (mounted) toast(context, 'Could not resolve this request. Try again.');
+    }
   }
 
   Future<void> _delete(Maintenance m) async {
@@ -542,16 +721,23 @@ class _MaintenancePageState extends State<MaintenancePage> {
         yes: 'Delete',
         danger: true);
     if (!ok) return;
-    await Db.deleteMaintenance(m.id);
-    if (mounted) _showFlash('Request deleted.');
+    try {
+      await Db.deleteMaintenance(m.id);
+      if (mounted) _showFlash('Request deleted.');
+    } catch (_) {
+      if (mounted) toast(context, 'Could not delete this request. Try again.');
+    }
   }
 
   Future<void> _assign(Maintenance m) async {
-    final staff =
-        (await Db.staff().first).where((s) => s.status == 'active').toList();
+    final staff = (await Db.staff().first)
+        .where((s) =>
+            s.status == 'active' && s.authUid != null && !s.deletionPending)
+        .toList();
     if (!mounted) return;
     if (staff.isEmpty) {
-      toast(context, 'Add an active staff member first (Staff page).');
+      toast(
+          context, 'Link an active Staff sign-in account first (Staff page).');
       return;
     }
     final picked = await showDialog<StaffMember>(
@@ -584,12 +770,328 @@ class _MaintenancePageState extends State<MaintenancePage> {
       ),
     );
     if (picked == null) return;
-    await Db.assignMaintenance(m.id, picked);
-    if (mounted) _showFlash('${m.ticket} assigned to ${picked.fullName}.');
+    try {
+      await Db.assignMaintenance(m.id, picked);
+      if (mounted) _showFlash('${m.ticket} assigned to ${picked.fullName}.');
+    } catch (_) {
+      if (mounted) {
+        toast(context,
+            'Could not assign this job. Verify the Staff account is active and linked, then retry.');
+      }
+    }
   }
 }
 
 // ================================================================== Log Work Order
+
+class _MaintenanceReviewDialog extends StatelessWidget {
+  final Maintenance maintenance;
+  const _MaintenanceReviewDialog({required this.maintenance});
+
+  @override
+  Widget build(BuildContext context) {
+    final size = MediaQuery.sizeOf(context);
+    final priorityColor = maintenance.priority == 'urgent'
+        ? const Color(0xFFB4233B)
+        : const Color(0xFF52616B);
+    return Dialog(
+      insetPadding: EdgeInsets.symmetric(
+        horizontal: size.width < 600 ? 12 : 32,
+        vertical: 16,
+      ),
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+          maxWidth: 1080,
+          maxHeight: size.height * .92,
+        ),
+        child: SizedBox(
+          width: size.width < 600 ? size.width - 40 : 1000,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(22, 18, 14, 14),
+                child: Row(children: [
+                  const CircleAvatar(
+                    backgroundColor: Color(0xFFF4E8EC),
+                    child: Icon(Icons.fact_check_outlined, color: kMaroon),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Review ${maintenance.ticket}',
+                            style: const TextStyle(
+                                fontSize: 19, fontWeight: FontWeight.w800)),
+                        const SizedBox(height: 3),
+                        Text('Maintenance completion review',
+                            style: Theme.of(context).textTheme.bodySmall),
+                      ],
+                    ),
+                  ),
+                  IconButton(
+                    tooltip: 'Close review',
+                    onPressed: () => Navigator.pop(context),
+                    icon: const Icon(Icons.close),
+                  ),
+                ]),
+              ),
+              const Divider(height: 1),
+              Flexible(
+                child: SingleChildScrollView(
+                  padding: const EdgeInsets.all(22),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Wrap(spacing: 8, runSpacing: 8, children: [
+                        _ReviewTag(
+                            icon: Icons.person_outline,
+                            label: maintenance.tenantName),
+                        _ReviewTag(
+                            icon: Icons.meeting_room_outlined,
+                            label: _roomLabel(maintenance.roomNumber)),
+                        _ReviewTag(
+                            icon: Icons.build_outlined,
+                            label: maintenance.category),
+                        _ReviewTag(
+                            icon: Icons.flag_outlined,
+                            label: maintenance.priority.toUpperCase(),
+                            color: priorityColor),
+                        _ReviewTag(
+                            icon: Icons.sync_outlined,
+                            label: maintenance.statusLabel),
+                      ]),
+                      const SizedBox(height: 18),
+                      _ReviewSection(
+                        title: 'Original request',
+                        icon: Icons.description_outlined,
+                        child: Text(maintenance.description,
+                            style: const TextStyle(height: 1.45)),
+                      ),
+                      const SizedBox(height: 14),
+                      LayoutBuilder(builder: (context, constraints) {
+                        final sideBySide = constraints.maxWidth >= 700;
+                        final original = _ReviewEvidencePanel(
+                          title: 'Original report photo',
+                          subtitle: 'Submitted with the request',
+                          url: maintenance.photoUrl,
+                          emptyMessage: 'No original photo was attached.',
+                        );
+                        final completion = _ReviewEvidencePanel(
+                          title: 'Staff completion proof',
+                          subtitle: maintenance.assignedName == null
+                              ? 'Staff submission'
+                              : 'Submitted by ${maintenance.assignedName}',
+                          url: maintenance.completionPhotoUrl,
+                          emptyMessage: 'No completion photo is available.',
+                        );
+                        return sideBySide
+                            ? Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  Expanded(child: original),
+                                  const SizedBox(width: 14),
+                                  Expanded(child: completion),
+                                ],
+                              )
+                            : Column(children: [original, completion]);
+                      }),
+                      const SizedBox(height: 14),
+                      _ReviewSection(
+                        title: 'Staff completion notes',
+                        icon: Icons.notes_rounded,
+                        trailing: maintenance.completionSubmittedAt == null
+                            ? null
+                            : Text(
+                                DateFormat('MMM d, y · h:mm a')
+                                    .format(maintenance.completionSubmittedAt!),
+                                style: Theme.of(context).textTheme.bodySmall),
+                        child: Text(
+                          maintenance.completionNotes?.trim().isNotEmpty == true
+                              ? maintenance.completionNotes!.trim()
+                              : 'No completion notes were provided.',
+                          style: const TextStyle(height: 1.45),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+              const Divider(height: 1),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(18, 12, 18, 14),
+                child: Wrap(
+                  alignment: WrapAlignment.end,
+                  crossAxisAlignment: WrapCrossAlignment.center,
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    TextButton(
+                      onPressed: () => Navigator.pop(context),
+                      child: const Text('Close'),
+                    ),
+                    OutlinedButton.icon(
+                      onPressed: () =>
+                          Navigator.pop(context, 'request_correction'),
+                      icon: const Icon(Icons.replay_outlined),
+                      label: const Text('Request Correction'),
+                    ),
+                    FilledButton.icon(
+                      onPressed: () => Navigator.pop(context, 'approve'),
+                      icon: const Icon(Icons.check_circle_outline),
+                      label: const Text('Verify and Resolve'),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _ReviewTag extends StatelessWidget {
+  final IconData icon;
+  final String label;
+  final Color color;
+  const _ReviewTag({
+    required this.icon,
+    required this.label,
+    this.color = kMaroonDark,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: .08),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 15, color: color),
+          const SizedBox(width: 6),
+          Text(label,
+              style: TextStyle(
+                  color: color, fontSize: 12, fontWeight: FontWeight.w600)),
+        ]),
+      );
+}
+
+class _ReviewSection extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final Widget child;
+  final Widget? trailing;
+  const _ReviewSection({
+    required this.title,
+    required this.icon,
+    required this.child,
+    this.trailing,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(15),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFCFAFB),
+          borderRadius: BorderRadius.circular(14),
+          border: Border.all(color: const Color(0xFFECE6E8)),
+        ),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(icon, size: 18, color: kMaroon),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(title,
+                  style: const TextStyle(
+                      color: kMaroonDark, fontWeight: FontWeight.w700)),
+            ),
+            if (trailing != null) trailing!,
+          ]),
+          const SizedBox(height: 10),
+          child,
+        ]),
+      );
+}
+
+class _ReviewEvidencePanel extends StatelessWidget {
+  final String title, subtitle, emptyMessage;
+  final String? url;
+  const _ReviewEvidencePanel({
+    required this.title,
+    required this.subtitle,
+    required this.url,
+    required this.emptyMessage,
+  });
+
+  @override
+  Widget build(BuildContext context) => _ReviewSection(
+        title: title,
+        icon: Icons.image_outlined,
+        trailing: null,
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Text(subtitle,
+              style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                    color: Colors.black54,
+                  )),
+          const SizedBox(height: 10),
+          if (url == null || url!.isEmpty)
+            Container(
+              width: double.infinity,
+              height: 176,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: const Color(0xFFF4F1F2),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.image_not_supported_outlined,
+                    color: Colors.black38, size: 28),
+                const SizedBox(height: 7),
+                Text(emptyMessage,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(color: Colors.black54)),
+              ]),
+            )
+          else
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: () => showImageDialog(context, title, url),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(12),
+                child: AspectRatio(
+                  aspectRatio: 16 / 10,
+                  child: Image.network(
+                    url!,
+                    fit: BoxFit.cover,
+                    loadingBuilder: (context, child, progress) =>
+                        progress == null
+                            ? child
+                            : const Center(child: CircularProgressIndicator()),
+                    errorBuilder: (_, __, ___) => Container(
+                      color: const Color(0xFFF4F1F2),
+                      alignment: Alignment.center,
+                      child: const Text('Photo could not be loaded.'),
+                    ),
+                  ),
+                ),
+              ),
+            ),
+          if (url != null && url!.isNotEmpty) ...[
+            const SizedBox(height: 6),
+            const Text('Select photo to enlarge',
+                style: TextStyle(fontSize: 11, color: Colors.black54)),
+          ],
+        ]),
+      );
+}
 
 class _WorkOrderDialog extends StatefulWidget {
   final List<Room> rooms;
@@ -693,8 +1195,6 @@ class _WorkOrderDialogState extends State<_WorkOrderDialog> {
       final ticket = await Db.logWorkOrder(
         room: room,
         reporter: reporter,
-        adminUid: widget.admin.uid,
-        adminName: widget.admin.fullName,
         category: _category,
         priority: _priority,
         description: _desc.text,
@@ -705,7 +1205,7 @@ class _WorkOrderDialogState extends State<_WorkOrderDialog> {
     } on FirebaseException catch (e) {
       if (mounted) {
         setState(() => _error = e.code == 'permission-denied'
-            ? 'Not allowed. Publish the updated firestore.rules (admins can now log work orders).'
+            ? 'You are not allowed to create this work order.'
             : 'Could not save the work order (${e.code}).');
       }
     } catch (e) {

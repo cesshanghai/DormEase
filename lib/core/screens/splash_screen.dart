@@ -1,5 +1,7 @@
 import 'package:flutter/material.dart';
 
+import '../widgets.dart';
+
 /// DormEase splash screen: logo pops in, then the name and tagline fade up.
 class DormSplash extends StatefulWidget {
   /// Show the small loading spinner at the bottom.
@@ -81,8 +83,12 @@ class _DormSplashState extends State<DormSplash>
                             offset: Offset(0, 12)),
                       ],
                     ),
-                    child: const Icon(Icons.apartment_rounded,
-                        size: 58, color: Color(0xFF862846)),
+                    child: const Center(
+                      child: DormEaseMark(
+                        color: Color(0xFF862846),
+                        size: 58,
+                      ),
+                    ),
                   ),
                 ),
               ),

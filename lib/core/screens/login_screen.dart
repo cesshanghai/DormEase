@@ -2,26 +2,31 @@ import 'package:firebase_auth/firebase_auth.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 
-import '../auth_gate.dart';
+import '../portal_access.dart';
 import '../services/auth_service.dart';
 import '../theme.dart';
 import '../widgets.dart' show infoDialog, toast;
 
 // Colors for the admin login (same look as the Laravel version).
-const _kPageDark = Color(0xFF3B0F1F);
-const _kPageDarker = Color(0xFF2E0B18);
-const _kPanelA = Color(0xFF7A1232);
-const _kPanelB = Color(0xFF5B0F28);
-const _kPink = Color(0xFFE0245E);
-const _kBtnA = Color(0xFFE05A82);
-const _kBtnB = Color(0xFFC93C63);
+const _kPageDark = kMaroonDark;
+const _kPageDarker = Color(0xFF9D2A39);
+const _kPanelA = kMaroon;
+const _kPanelB = kMaroonDark;
+const _kPink = kBrandRedLight;
+const _kBtnA = kBrandRedLight;
+const _kBtnB = kMaroon;
 const _kGreen = Color(0xFF10B981);
-const _kTenantBtn = Color(0xFFA02050);
-const _kTenantBorder = Color(0xFF9B2149);
+const _kTenantBtn = kMaroon;
+const _kTenantBorder = kMaroon;
 
 class LoginScreen extends StatefulWidget {
   final Portal portal;
-  const LoginScreen({super.key, required this.portal});
+  final VoidCallback? onChooseAnotherPortal;
+  const LoginScreen({
+    super.key,
+    required this.portal,
+    this.onChooseAnotherPortal,
+  });
   @override
   State<LoginScreen> createState() => _LoginScreenState();
 }
@@ -42,14 +47,16 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Future<void> _submit() async {
-    final isTenant = widget.portal != Portal.admin;
+    if (_busy) return;
+    final isAdmin = widget.portal == Portal.admin;
+    final isMobilePortal = widget.portal != Portal.admin;
     if (_user.text.trim().isEmpty || _pass.text.isEmpty) {
-      setState(() => _error = isTenant
+      setState(() => _error = !isAdmin
           ? 'Enter your email and password.'
           : 'Enter your username (or email) and password.');
       return;
     }
-    if (isTenant && !_user.text.contains('@')) {
+    if (isMobilePortal && !_user.text.contains('@')) {
       setState(() => _error = 'Enter the email address registered for you.');
       return;
     }
@@ -65,19 +72,21 @@ class _LoginScreenState extends State<LoginScreen> {
       }
       await AuthService.signIn(_user.text, _pass.text);
     } on FirebaseAuthException catch (e) {
+      if (!mounted) return;
       setState(() => _error = e.code == 'network-request-failed'
           ? 'No internet connection.'
           : (e.code == 'invalid-credential' ||
                   e.code == 'user-not-found' ||
                   e.code == 'wrong-password' ||
                   e.code == 'invalid-email')
-              ? (isTenant
+              ? (!isAdmin
                   ? 'Invalid email or password.'
                   : 'Invalid username or password.')
               : e.code == 'too-many-requests'
                   ? 'Too many attempts. Please wait a few minutes and try again.'
-                  : 'Login error: ${e.code}');
+                  : 'Could not sign in right now. Please try again.');
     } catch (_) {
+      if (!mounted) return;
       setState(() => _error = 'Something went wrong. Please try again.');
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -95,15 +104,29 @@ class _LoginScreenState extends State<LoginScreen> {
       await AuthService.sendResetEmail(id);
       if (!mounted) return;
       setState(() => _error = null);
-      toast(context, 'Password reset link sent to $id.');
+      toast(context,
+          'If this email is registered, Firebase accepted a reset request. Check your inbox and spam folder.');
     } on FirebaseAuthException catch (e) {
-      setState(() => _error = 'Could not send the reset email (${e.code}).');
+      if (!mounted) return;
+      setState(() => _error = switch (e.code) {
+            'network-request-failed' => 'No internet connection.',
+            'invalid-email' => 'Enter a valid email address.',
+            'too-many-requests' =>
+              'Too many attempts. Please wait a few minutes and try again.',
+            _ => 'Could not send the reset email. Please try again.',
+          });
+    } catch (_) {
+      if (!mounted) return;
+      setState(
+          () => _error = 'Could not send the reset email. Please try again.');
     }
   }
 
   @override
   Widget build(BuildContext context) {
-    return widget.portal == Portal.admin ? _adminLayout() : _tenantLayout();
+    if (widget.portal == Portal.admin) return _adminLayout();
+    if (widget.portal == Portal.staff) return _staffLayout();
+    return _tenantLayout();
   }
 
   // ───────────────────────── ADMIN (website) ─────────────────────────
@@ -493,7 +516,9 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _help() => infoDialog(
         context,
         'Need help signing in?',
-        'Please contact the dorm front desk or your dorm administrator. They can confirm the email registered for you and give you your first password.',
+        widget.portal == Portal.staff
+            ? 'Please contact the dorm administrator or front desk. They can confirm the email linked to your Staff account and request a password setup email.'
+            : 'Please contact the dorm front desk or your dorm administrator. They can confirm the email registered for you and request a password setup email.',
       );
 
   Future<void> _forgotTenant() => showDialog<void>(
@@ -501,6 +526,168 @@ class _LoginScreenState extends State<LoginScreen> {
         builder: (_) => _ForgotPasswordDialog(
             initialEmail: _user.text.contains('@') ? _user.text.trim() : ''),
       );
+
+  Widget _staffLayout() {
+    return Scaffold(
+      backgroundColor: kBg,
+      body: LayoutBuilder(builder: (context, constraints) {
+        if (constraints.maxWidth >= 860) {
+          return Center(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.all(20),
+              child: Container(
+                width: 900,
+                clipBehavior: Clip.antiAlias,
+                decoration: BoxDecoration(
+                  color: Colors.white,
+                  borderRadius: BorderRadius.circular(22),
+                  boxShadow: const [
+                    BoxShadow(
+                      color: Color(0x22000000),
+                      blurRadius: 30,
+                      offset: Offset(0, 12),
+                    ),
+                  ],
+                ),
+                child: IntrinsicHeight(
+                  child: Row(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: [
+                      Expanded(child: _staffBrandPanel()),
+                      Expanded(
+                        child: Padding(
+                          padding: const EdgeInsets.fromLTRB(48, 44, 48, 44),
+                          child: _tenantForm(),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          );
+        }
+        return Container(
+          color: Colors.white,
+          child: SingleChildScrollView(
+            child: Column(
+              children: [
+                Container(
+                  width: double.infinity,
+                  padding: const EdgeInsets.fromLTRB(28, 70, 28, 36),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [kMaroonDark, kBrandRedLight],
+                    ),
+                    borderRadius:
+                        BorderRadius.vertical(bottom: Radius.circular(28)),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      _tenantLogoRow(),
+                      const SizedBox(height: 22),
+                      Text('Staff Portal',
+                          style: TextStyle(
+                              color: Colors.white.withValues(alpha: .65),
+                              fontSize: 13)),
+                      const SizedBox(height: 8),
+                      const Text(
+                        'Your work starts here.',
+                        style: TextStyle(
+                          color: Colors.white,
+                          fontSize: 24,
+                          fontWeight: FontWeight.w700,
+                          height: 1.25,
+                        ),
+                      ),
+                      const SizedBox(height: 7),
+                      Text(
+                        'Manage assigned maintenance work and dorm updates.',
+                        style: TextStyle(
+                            color: Colors.white.withValues(alpha: .78),
+                            height: 1.45),
+                      ),
+                    ],
+                  ),
+                ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(28, 32, 28, 32),
+                  child: _tenantForm(),
+                ),
+              ],
+            ),
+          ),
+        );
+      }),
+    );
+  }
+
+  Widget _staffBrandPanel() {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 525),
+      padding: const EdgeInsets.all(40),
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [kMaroonDark, kBrandRedLight],
+        ),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          _tenantLogoRow(),
+          const SizedBox(height: 34),
+          Text('Staff Portal',
+              style: TextStyle(
+                  color: Colors.white.withValues(alpha: .65), fontSize: 13)),
+          const SizedBox(height: 12),
+          const Text(
+            'Your work starts here.',
+            style: TextStyle(
+                color: Colors.white, fontSize: 32, fontWeight: FontWeight.w700),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            'Manage assigned maintenance work and dorm updates.',
+            style: TextStyle(
+                color: Colors.white.withValues(alpha: .78), height: 1.45),
+          ),
+          const Spacer(),
+          Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(16),
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: .07),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: Colors.white.withValues(alpha: .1)),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                const Text('Welcome back',
+                    style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w600,
+                        fontSize: 14)),
+                const SizedBox(height: 4),
+                Text(
+                  'Sign in with the email linked to your Staff account.',
+                  style: TextStyle(
+                      color: Colors.white.withValues(alpha: .72),
+                      fontSize: 13,
+                      height: 1.4),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
 
   Widget _tenantLayout() {
     return Scaffold(
@@ -553,7 +740,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     gradient: LinearGradient(
                         begin: Alignment.topLeft,
                         end: Alignment.bottomRight,
-                        colors: [Color(0xFF2E0B14), Color(0xFF86173A)]),
+                        colors: [kMaroonDark, kBrandRedLight]),
                     borderRadius:
                         BorderRadius.vertical(bottom: Radius.circular(28)),
                   ),
@@ -619,7 +806,7 @@ class _LoginScreenState extends State<LoginScreen> {
         gradient: LinearGradient(
             begin: Alignment.topLeft,
             end: Alignment.bottomRight,
-            colors: [Color(0xFF2E0B14), Color(0xFF86173A)]),
+            colors: [kMaroonDark, kBrandRedLight]),
       ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
@@ -673,17 +860,30 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _tenantForm() {
+    final isStaff = widget.portal == Portal.staff;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        const Text('Welcome Back!',
+        if (widget.onChooseAnotherPortal != null)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _busy ? null : widget.onChooseAnotherPortal,
+              icon: const Icon(Icons.arrow_back, size: 17),
+              label: const Text('Choose a portal'),
+            ),
+          ),
+        Text(isStaff ? 'Welcome Back, Staff!' : 'Welcome Back!',
             style: TextStyle(
                 fontSize: 28,
                 fontWeight: FontWeight.w800,
                 color: Color(0xFF1A1A1A))),
         const SizedBox(height: 6),
-        const Text('Sign in to access your DormEase Tenant portal.',
+        Text(
+            isStaff
+                ? 'Sign in to continue to your assigned work.'
+                : 'Sign in to access your DormEase Tenant portal.',
             style: TextStyle(color: Colors.black54)),
         const SizedBox(height: 28),
         const Text('Email',
@@ -800,7 +1000,7 @@ class _LoginScreenState extends State<LoginScreen> {
             borderRadius: BorderRadius.circular(12),
             border: Border.all(color: const Color(0xFFFBD5DC)),
           ),
-          child: const Row(
+          child: Row(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
               Padding(
@@ -810,7 +1010,9 @@ class _LoginScreenState extends State<LoginScreen> {
               SizedBox(width: 10),
               Expanded(
                 child: Text(
-                  'First time here? Use the email and temporary password from your dorm admin. You will be asked to set your own password after you sign in.',
+                  isStaff
+                      ? 'First time signing in? Your Admin will email you a secure link to create your password. Return here to sign in when setup is complete.'
+                      : 'First time logging in? Your Admin will request a password setup email. Open its link to create your password, then return here to sign in. Already have a password? Sign in normally.',
                   style: TextStyle(
                       fontSize: 12.5, color: Colors.black54, height: 1.45),
                 ),
@@ -834,7 +1036,10 @@ class _LoginScreenState extends State<LoginScreen> {
               const SizedBox(height: 6),
               InkWell(
                 onTap: _help,
-                child: const Text('Contact Front Desk',
+                child: Text(
+                    isStaff
+                        ? 'Contact Admin / Front Desk'
+                        : 'Contact Front Desk',
                     style: TextStyle(
                         color: _kTenantBtn,
                         fontSize: 12.5,
@@ -848,8 +1053,7 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 }
 
-/// "Forgot password?" for tenants: asks for the email and sends Firebase's reset link.
-/// The first password is still given by the admin; this is only for later.
+/// "Forgot password?" asks for the registered email and requests Firebase's reset link.
 class _ForgotPasswordDialog extends StatefulWidget {
   final String initialEmail;
   const _ForgotPasswordDialog({required this.initialEmail});
@@ -890,7 +1094,7 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
             'network-request-failed' => 'No internet connection.',
             'too-many-requests' =>
               'Too many requests. Please wait a few minutes and try again.',
-            _ => 'Could not send the reset email (${e.code}).',
+            _ => 'Could not send the reset email. Please try again.',
           });
     } catch (_) {
       if (mounted) {
@@ -932,8 +1136,8 @@ class _ForgotPasswordDialogState extends State<_ForgotPasswordDialog> {
               const SizedBox(height: 8),
               Text(
                 _sent
-                    ? 'If ${_email.text.trim()} is registered, we sent a link to set a new password. Check your spam folder too.'
-                    : 'Enter your email and we will send you a link to set a new password.',
+                    ? 'If this email is registered, Firebase accepted a password reset request. Check your inbox and spam folder, use the link to set a new password, then return here to sign in.'
+                    : 'Enter the email address registered with DormEase. We will request a password reset email; check your inbox and spam folder, then use its link to set a new password.',
                 textAlign: TextAlign.center,
                 style: const TextStyle(color: Colors.black54, height: 1.4),
               ),

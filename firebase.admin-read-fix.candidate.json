@@ -1,0 +1,5 @@
+{
+  "firestore": {
+    "rules": "firestore.rules.admin-read-fix.candidate"
+  }
+}

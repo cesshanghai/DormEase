@@ -1,11 +1,55 @@
+import org.jetbrains.kotlin.gradle.dsl.JvmTarget
+import org.gradle.api.execution.TaskExecutionGraph
+import org.gradle.api.execution.TaskExecutionGraphListener
+import java.util.Properties
+
 plugins {
     id("com.android.application")
-    // START: FlutterFire Configuration
+    id("org.jetbrains.kotlin.android")
     id("com.google.gms.google-services")
-    // END: FlutterFire Configuration
-    // The Flutter Gradle Plugin must be applied after the Android and Kotlin Gradle plugins.
     id("dev.flutter.flutter-gradle-plugin")
 }
+
+val releaseSigningPropertiesFile = rootProject.file("key.properties")
+val releaseSigningProperties = Properties()
+val releaseSigningPropertiesReadable = releaseSigningPropertiesFile.isFile &&
+    runCatching {
+        releaseSigningPropertiesFile.inputStream().use { input ->
+            releaseSigningProperties.load(input)
+        }
+    }.isSuccess
+val releaseStoreFilePath = releaseSigningProperties.getProperty("storeFile")
+val releaseStoreFile = releaseStoreFilePath?.takeIf { it.isNotBlank() }?.let {
+    rootProject.file(it)
+}
+val releaseSigningConfigured = releaseSigningPropertiesReadable &&
+    releaseStoreFile?.isFile == true &&
+    !releaseSigningProperties.getProperty("storePassword").isNullOrBlank() &&
+    !releaseSigningProperties.getProperty("keyAlias").isNullOrBlank() &&
+    !releaseSigningProperties.getProperty("keyPassword").isNullOrBlank()
+
+val releaseSigningSetupMessage =
+    "Android release signing is not configured. Add the required values to the ignored android/key.properties file and provide the referenced keystore."
+
+val appProject = project
+gradle.taskGraph.addTaskExecutionGraphListener(
+    object : TaskExecutionGraphListener {
+        override fun graphPopulated(taskGraph: TaskExecutionGraph) {
+            val releaseArtifactRequested = taskGraph.allTasks.any { task ->
+                val taskName = task.name.lowercase()
+                task.project == appProject &&
+                    taskName.contains("release") &&
+                    (taskName.startsWith("assemble") ||
+                        taskName.startsWith("bundle") ||
+                        taskName.startsWith("package") ||
+                        taskName.startsWith("sign"))
+            }
+            if (releaseArtifactRequested && !releaseSigningConfigured) {
+                throw GradleException(releaseSigningSetupMessage)
+            }
+        }
+    },
+)
 
 android {
     namespace = "com.example.dormease"
@@ -17,33 +61,51 @@ android {
         targetCompatibility = JavaVersion.VERSION_17
     }
 
+    if (releaseSigningConfigured) {
+        signingConfigs.create("release") {
+            storeFile = releaseStoreFile!!
+            storePassword = releaseSigningProperties.getProperty("storePassword")
+            keyAlias = releaseSigningProperties.getProperty("keyAlias")
+            keyPassword = releaseSigningProperties.getProperty("keyPassword")
+        }
+    }
+
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
         applicationId = "com.example.dormease"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
         minSdk = 24
         targetSdk = flutter.targetSdkVersion
-        // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
-        // is added automatically by Flutter. (https://developer.android.com/studio/build/configure-apk-splits#configure-APK-versions)
-        // You can force using the value of versionCode by specifying the `-P force-version-code-ignoring-abi=true`
-        // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
     }
 
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            if (releaseSigningConfigured) {
+                signingConfig = signingConfigs.getByName("release")
+            }
+        }
+    }
+}
+
+tasks.configureEach {
+    val taskName = name.lowercase()
+    val createsReleaseArtifact = taskName.contains("release") &&
+        (taskName.startsWith("assemble") ||
+            taskName.startsWith("bundle") ||
+            taskName.startsWith("package") ||
+            taskName.startsWith("sign"))
+    if (createsReleaseArtifact) {
+        doFirst {
+            if (!releaseSigningConfigured) {
+                throw GradleException(releaseSigningSetupMessage)
+            }
         }
     }
 }
 
 kotlin {
     compilerOptions {
-        jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17
+        jvmTarget = JvmTarget.JVM_17
     }
 }
 

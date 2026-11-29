@@ -205,7 +205,7 @@ class _SettingsPageState extends State<SettingsPage> {
   @override
   Widget build(BuildContext context) {
     return ListView(
-      padding: const EdgeInsets.all(32),
+      padding: EdgeInsets.all(MediaQuery.sizeOf(context).width < 700 ? 16 : 24),
       children: [
         if (_flash != null)
           FlashBanner(_flash!, onClose: () => setState(() => _flash = null)),
@@ -216,35 +216,127 @@ class _SettingsPageState extends State<SettingsPage> {
               'Manage your account, password and the signature on official receipts.',
         ),
         Center(
-          child: Wrap(
-            spacing: 8,
-            runSpacing: 8,
-            alignment: WrapAlignment.center,
-            children: [
-              _tabPill(0, 'Profile', Icons.person_outline),
-              _tabPill(1, 'Password', Icons.vpn_key_outlined),
-              _tabPill(2, 'Receipt signature', Icons.edit_outlined),
-            ],
-          ),
-        ),
-        const SizedBox(height: 20),
-        Center(
           child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 560),
-            child: switch (_tab) {
-              0 => _profileCard(),
-              1 => _passwordCard(),
-              _ => _signatureCard(),
-            },
+            constraints: const BoxConstraints(maxWidth: 1040),
+            child: LayoutBuilder(builder: (context, constraints) {
+              final section = switch (_tab) {
+                0 => _profileCard(),
+                1 => _passwordCard(),
+                _ => _signatureCard(),
+              };
+              if (constraints.maxWidth < 860) {
+                return Column(
+                  children: [
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 8,
+                      alignment: WrapAlignment.center,
+                      children: [
+                        _tabPill(0, 'Profile', Icons.person_outline),
+                        _tabPill(1, 'Password', Icons.vpn_key_outlined),
+                        _tabPill(2, 'Receipt signature', Icons.edit_outlined),
+                      ],
+                    ),
+                    const SizedBox(height: 20),
+                    Center(
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 620),
+                        child: section,
+                      ),
+                    ),
+                  ],
+                );
+              }
+              return Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  SizedBox(width: 248, child: _sectionNavigation()),
+                  const SizedBox(width: 20),
+                  Expanded(
+                    child: Align(
+                      alignment: Alignment.topCenter,
+                      child: ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 760),
+                        child: section,
+                      ),
+                    ),
+                  ),
+                ],
+              );
+            }),
           ),
         ),
       ],
     );
   }
 
+  Widget _sectionNavigation() => _card(
+        title: 'Settings sections',
+        subtitle: 'Choose what you want to manage.',
+        children: [
+          _sectionItem(
+            0,
+            'Profile',
+            'Name and contact details',
+            Icons.person_outline,
+          ),
+          const SizedBox(height: 8),
+          _sectionItem(
+            1,
+            'Password',
+            'Update account password',
+            Icons.vpn_key_outlined,
+          ),
+          const SizedBox(height: 8),
+          _sectionItem(
+            2,
+            'Receipt signature',
+            'Signature on official receipts',
+            Icons.edit_outlined,
+          ),
+        ],
+      );
+
+  Widget _sectionItem(int index, String title, String subtitle, IconData icon) {
+    final selected = _tab == index;
+    return Material(
+      color: selected ? kBrandTint : Colors.transparent,
+      borderRadius: BorderRadius.circular(DmRadius.control),
+      child: InkWell(
+        borderRadius: BorderRadius.circular(DmRadius.control),
+        onTap: () => setState(() => _tab = index),
+        child: Padding(
+          padding: const EdgeInsets.all(12),
+          child: Row(children: [
+            Icon(icon, size: 19, color: selected ? kMaroon : kTextSecondary),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(title,
+                      style: TextStyle(
+                          fontWeight: FontWeight.w600,
+                          color: selected ? kMaroonDark : kTextPrimary)),
+                  const SizedBox(height: 2),
+                  Text(subtitle,
+                      style: const TextStyle(
+                          fontSize: 11.5, color: kTextSecondary)),
+                ],
+              ),
+            ),
+            if (selected)
+              const Icon(Icons.chevron_right, size: 18, color: kMaroon),
+          ]),
+        ),
+      ),
+    );
+  }
+
   Widget _tabPill(int i, String label, IconData icon) {
     final on = _tab == i;
     return InkWell(
+      key: ValueKey('settings-tab-$i'),
       borderRadius: BorderRadius.circular(22),
       onTap: () => setState(() => _tab = i),
       child: Container(
@@ -318,8 +410,24 @@ class _SettingsPageState extends State<SettingsPage> {
       ? const SizedBox.shrink()
       : Padding(
           padding: const EdgeInsets.only(bottom: 12),
-          child: Text(text,
-              style: const TextStyle(color: Colors.red, fontSize: 13)));
+          child: Container(
+            width: double.infinity,
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(
+              color: kErrorSurface,
+              borderRadius: BorderRadius.circular(DmRadius.control),
+              border: Border.all(color: kError.withValues(alpha: .18)),
+            ),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              const Icon(Icons.error_outline, size: 17, color: kError),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(text,
+                    style: const TextStyle(color: kError, fontSize: 13)),
+              ),
+            ]),
+          ),
+        );
 
   // ------------------------------------------------------------ Profile
   Widget _profileCard() {
@@ -334,31 +442,40 @@ class _SettingsPageState extends State<SettingsPage> {
                 textCapitalization: TextCapitalization.words,
                 decoration: fieldDecoration())),
         const SizedBox(height: 16),
-        Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Expanded(
-              child: LabeledField(
-                'Username',
-                TextField(
-                    controller: _usernameView,
-                    enabled: false,
-                    decoration: fieldDecoration(enabled: false)),
-                helper: 'You use this to log in.',
-              ),
-            ),
-            const SizedBox(width: 14),
-            Expanded(
-              child: LabeledField(
-                'Contact number',
-                TextField(
-                    controller: _contact,
-                    keyboardType: TextInputType.phone,
-                    decoration: fieldDecoration(hint: '09*********')),
-              ),
-            ),
-          ],
-        ),
+        LayoutBuilder(builder: (context, constraints) {
+          final username = LabeledField(
+            'Username',
+            TextField(
+                controller: _usernameView,
+                enabled: false,
+                decoration: fieldDecoration(enabled: false)),
+            helper: 'You use this to log in.',
+          );
+          final contact = LabeledField(
+            'Contact number',
+            TextField(
+                controller: _contact,
+                keyboardType: TextInputType.phone,
+                decoration: fieldDecoration(hint: '09*********')),
+          );
+          if (constraints.maxWidth < 480) {
+            return Column(
+              children: [
+                username,
+                const SizedBox(height: 16),
+                contact,
+              ],
+            );
+          }
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Expanded(child: username),
+              const SizedBox(width: 14),
+              Expanded(child: contact),
+            ],
+          );
+        }),
         const SizedBox(height: 16),
         LabeledField(
           'Account type',
@@ -483,7 +600,10 @@ class _SettingsPageState extends State<SettingsPage> {
         const Divider(height: 1, color: kLineColor),
         const SizedBox(height: 16),
         _error(_signatureError),
-        Row(
+        Wrap(
+          spacing: 8,
+          runSpacing: 8,
+          crossAxisAlignment: WrapCrossAlignment.center,
           children: [
             SizedBox(
                 width: 160,
@@ -494,12 +614,10 @@ class _SettingsPageState extends State<SettingsPage> {
                     onPressed: _savingSignature || _pad.isEmpty
                         ? null
                         : _saveSignature)),
-            const Spacer(),
             if (current != null)
               TextButton.icon(
                 onPressed: _removeSignature,
-                style: TextButton.styleFrom(
-                    foregroundColor: const Color(0xFFE11D48)),
+                style: TextButton.styleFrom(foregroundColor: kError),
                 icon: const Icon(Icons.delete_outline, size: 16),
                 label: const Text('Remove current',
                     style: TextStyle(fontSize: 12.5)),

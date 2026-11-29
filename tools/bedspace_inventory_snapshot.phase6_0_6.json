@@ -1,0 +1,59 @@
+{
+  "evidenceMetadata": {
+    "source": "Owner-provided Firebase Console evidence; not independently verified by Codex",
+    "rooms": "Owner reports exactly five documents; Rooms 6 and 7 absent in inspected collection",
+    "roomCollectionComplete": true,
+    "ownerReportedAbsentRooms": ["Room 6", "Room 7"],
+    "roomBedAssignments": "Five documents reported; Room 4/A assignment absence confirmed in supplied evidence",
+    "tenants": "Six documents reported; completeness not independently verified",
+    "guestApplications": "Two documents reported; collection completeness not independently verified",
+    "bedspaces": "Owner reports collection absent; empty array represents that report, not independent inspection",
+    "bedspacesCollectionAbsent": true,
+    "documentIds": "Preserved exactly as supplied in Phase 6.0.6; these supersede differing character/case transcriptions in the Phase 6.0.5 draft",
+    "historicalIdVariants": [
+      { "document": "Room 1", "phase6_0_5": "LXk2194QpsHZHiOGQTFZ", "phase6_0_6": "LXk2194QpsHZHioGQTFZ" },
+      { "document": "Room 2", "phase6_0_5": "CCDvbpofRc1zWHmdiITe", "phase6_0_6": "CCDvbpofRc1zWHmdirTe" },
+      { "document": "Room 5", "phase6_0_5": "5V046c4qKTM05In1hsRe", "phase6_0_6": "5V046c4qKTM05ln1hsRe" },
+      { "document": "Room 1/A assignment", "phase6_0_5": "LXk2194QpsHZHiOGQTFZ_a", "phase6_0_6": "LXk2194QpsHZHioGQTFZ_a" },
+      { "document": "Room 1/B assignment", "phase6_0_5": "LXk2194QpsHZHiOGQTFZ_b", "phase6_0_6": "LXk2194QpsHZHioGQTFZ_b" }
+    ],
+    "uninspected": ["Any additional guestApplications records", "Any separate applicationClaims source", "Live Firestore state"],
+    "targetLayout": [
+      { "roomNumber": "Room 1", "bunks": 3, "bedspaces": 6 },
+      { "roomNumber": "Room 2", "bunks": 3, "bedspaces": 6 },
+      { "roomNumber": "Room 3", "bunks": 4, "bedspaces": 8 },
+      { "roomNumber": "Room 4", "bunks": 3, "bedspaces": 6 },
+      { "roomNumber": "Room 5", "bunks": 3, "bedspaces": 6 },
+      { "roomNumber": "Room 6", "bunks": 4, "bedspaces": 8 },
+      { "roomNumber": "Room 7", "bunks": 3, "bedspaces": 6 }
+    ],
+    "personalDataExcluded": true
+  },
+  "rooms": [
+    { "id": "LXk2194QpsHZHioGQTFZ", "roomNumber": "Room 1", "capacity": 2, "assignmentVersion": 4, "monthlyRate": 1500, "status": "available" },
+    { "id": "CCDvbpofRc1zWHmdirTe", "roomNumber": "Room 2", "capacity": 3, "assignmentVersion": 0, "monthlyRate": 1500, "status": "available" },
+    { "id": "VynMVzZ8iIggxQxF8kLW", "roomNumber": "Room 3", "capacity": 6, "assignmentVersion": 4, "monthlyRate": 1500, "status": "available" },
+    { "id": "RMpFDKzaKUiHAQ3oquZV", "roomNumber": "Room 4", "capacity": 2, "assignmentVersion": 2, "monthlyRate": 1500, "status": "available" },
+    { "id": "5V046c4qKTM05ln1hsRe", "roomNumber": "Room 5", "capacity": 6, "assignmentVersion": 0, "monthlyRate": 1500, "status": "available" }
+  ],
+  "tenants": [
+    { "id": "tenant-001", "roomId": "VynMVzZ8iIggxQxF8kLW", "bedNumber": "A", "status": "active" },
+    { "id": "tenant-002", "roomId": "LXk2194QpsHZHioGQTFZ", "bedNumber": "B", "status": "pending" },
+    { "id": "tenant-003", "roomId": "RMpFDKzaKUiHAQ3oquZV", "bedNumber": "A", "status": "active" },
+    { "id": "tenant-004", "roomId": "RMpFDKzaKUiHAQ3oquZV", "bedNumber": "B", "status": "active" },
+    { "id": "tenant-005", "roomId": "VynMVzZ8iIggxQxF8kLW", "bedNumber": "B", "status": "active" },
+    { "id": "tenant-006", "roomId": "LXk2194QpsHZHioGQTFZ", "bedNumber": "A", "status": "active" }
+  ],
+  "roomBedAssignments": [
+    { "id": "LXk2194QpsHZHioGQTFZ_a", "roomId": "LXk2194QpsHZHioGQTFZ", "tenantId": "tenant-006", "bedNumber": "A" },
+    { "id": "LXk2194QpsHZHioGQTFZ_b", "roomId": "LXk2194QpsHZHioGQTFZ", "tenantId": "tenant-002", "bedNumber": "B" },
+    { "id": "RMpFDKzaKUiHAQ3oquZV_b", "roomId": "RMpFDKzaKUiHAQ3oquZV", "tenantId": "tenant-004", "bedNumber": "B" },
+    { "id": "VynMVzZ8iIggxQxF8kLW_a", "roomId": "VynMVzZ8iIggxQxF8kLW", "tenantId": "tenant-001", "bedNumber": "A" },
+    { "id": "VynMVzZ8iIggxQxF8kLW_b", "roomId": "VynMVzZ8iIggxQxF8kLW", "tenantId": "tenant-005", "bedNumber": "B" }
+  ],
+  "guestApplications": [
+    { "id": "application-001", "status": "pending", "conversionState": "not_started" },
+    { "id": "application-002", "status": "converted", "conversionState": "complete", "convertedTenantId": "tenant-005", "assignedRoomId": "VynMVzZ8iIggxQxF8kLW", "assignedBedNumber": "B" }
+  ],
+  "bedspaces": []
+}

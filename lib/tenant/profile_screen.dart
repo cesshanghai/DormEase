@@ -25,95 +25,104 @@ class ProfileScreen extends StatelessWidget {
       appBar: AppBar(
           title: const Text('Profile',
               style: TextStyle(fontWeight: FontWeight.w700))),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
-        children: [
-          AppCard(
-            child: Row(
-              children: [
-                InitialsAvatar(user.fullName, size: 56),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(user.fullName,
-                          style: const TextStyle(
-                              fontSize: 17, fontWeight: FontWeight.w700)),
-                      const SizedBox(height: 2),
-                      Text(shownLogin,
-                          style: const TextStyle(
-                              fontSize: 13, color: Colors.black54)),
-                    ],
-                  ),
+      body: Center(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 680),
+          child: ListView(
+            padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
+            children: [
+              AppCard(
+                padding: const EdgeInsets.all(18),
+                child: Row(
+                  children: [
+                    InitialsAvatar(user.fullName, size: 56),
+                    const SizedBox(width: 14),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(user.fullName,
+                              style: const TextStyle(
+                                  fontSize: 17, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 2),
+                          Text(shownLogin,
+                              style: const TextStyle(
+                                  fontSize: 13, color: Colors.black54)),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ],
-            ),
+              ),
+              const SectionTitle('Your details'),
+              AppCard(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
+                child: Column(
+                  children: [
+                    _Row(
+                        Icons.phone_outlined,
+                        'Contact number',
+                        (user.contactNumber ?? t?.contactNumber ?? '').isEmpty
+                            ? '-'
+                            : (user.contactNumber ?? t?.contactNumber)!),
+                    _Row(
+                        Icons.meeting_room_outlined,
+                        'Room',
+                        t?.roomId == null
+                            ? 'No room yet'
+                            : '${roomLabel(t!.roomNumber)}${(t.bedNumber ?? '').isEmpty ? '' : ' · Bed ${t.bedNumber}'}'),
+                    _Row(Icons.location_on_outlined, 'Address',
+                        address.isEmpty ? '-' : address),
+                    if (t != null && t.hasEmergency)
+                      _Row(Icons.contact_phone_outlined, 'Emergency contact',
+                          '${t.emergencyName}${t.emergencyRelationship.isEmpty ? '' : ' (${t.emergencyRelationship})'}\n${t.emergencyNumber}',
+                          last: true),
+                  ],
+                ),
+              ),
+              const SectionTitle('Account'),
+              AppCard(
+                padding: EdgeInsets.zero,
+                child: Column(
+                  children: [
+                    _Action(
+                      icon: Icons.notifications_none,
+                      label: 'Notifications',
+                      onTap: () => Navigator.push(
+                          context,
+                          MaterialPageRoute(
+                              builder: (_) => NotificationsScreen(
+                                  user: user,
+                                  currentRoomNumber: tenant?.roomNumber))),
+                    ),
+                    const Divider(height: 1),
+                    _Action(
+                      icon: Icons.lock_outline,
+                      label: 'Change password',
+                      onTap: () => showDialog<void>(
+                          context: context,
+                          builder: (_) => const _ChangePasswordDialog()),
+                    ),
+                    const Divider(height: 1),
+                    _Action(
+                      icon: Icons.logout,
+                      label: 'Sign out',
+                      color: const Color(0xFFE11D48),
+                      onTap: () async {
+                        final ok = await confirmDialog(context,
+                            title: 'Sign out?',
+                            message: 'You will need to sign in again.',
+                            yes: 'Sign out');
+                        if (ok) AuthService.signOut();
+                      },
+                    ),
+                  ],
+                ),
+              ),
+            ],
           ),
-          const SectionTitle('Your details'),
-          AppCard(
-            padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 6),
-            child: Column(
-              children: [
-                _Row(
-                    Icons.phone_outlined,
-                    'Contact number',
-                    (user.contactNumber ?? t?.contactNumber ?? '').isEmpty
-                        ? '-'
-                        : (user.contactNumber ?? t?.contactNumber)!),
-                _Row(
-                    Icons.meeting_room_outlined,
-                    'Room',
-                    t?.roomId == null
-                        ? 'No room yet'
-                        : '${roomLabel(t!.roomNumber)}${(t.bedNumber ?? '').isEmpty ? '' : ' · Bed ${t.bedNumber}'}'),
-                _Row(Icons.location_on_outlined, 'Address',
-                    address.isEmpty ? '-' : address),
-                if (t != null && t.hasEmergency)
-                  _Row(Icons.contact_phone_outlined, 'Emergency contact',
-                      '${t.emergencyName}${t.emergencyRelationship.isEmpty ? '' : ' (${t.emergencyRelationship})'}\n${t.emergencyNumber}',
-                      last: true),
-              ],
-            ),
-          ),
-          const SectionTitle('Account'),
-          AppCard(
-            padding: EdgeInsets.zero,
-            child: Column(
-              children: [
-                _Action(
-                  icon: Icons.notifications_none,
-                  label: 'Notifications',
-                  onTap: () => Navigator.push(
-                      context,
-                      MaterialPageRoute(
-                          builder: (_) => NotificationsScreen(user: user))),
-                ),
-                const Divider(height: 1),
-                _Action(
-                  icon: Icons.lock_outline,
-                  label: 'Change password',
-                  onTap: () => showDialog<void>(
-                      context: context,
-                      builder: (_) => const _ChangePasswordDialog()),
-                ),
-                const Divider(height: 1),
-                _Action(
-                  icon: Icons.logout,
-                  label: 'Sign out',
-                  color: const Color(0xFFE11D48),
-                  onTap: () async {
-                    final ok = await confirmDialog(context,
-                        title: 'Sign out?',
-                        message: 'You will need to sign in again.',
-                        yes: 'Sign out');
-                    if (ok) AuthService.signOut();
-                  },
-                ),
-              ],
-            ),
-          ),
-        ],
+        ),
       ),
     );
   }

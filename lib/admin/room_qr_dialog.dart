@@ -7,6 +7,7 @@ import 'package:printing/printing.dart';
 import 'package:qr_flutter/qr_flutter.dart';
 
 import '../core/config.dart';
+import '../core/firebase_environment.dart';
 import '../core/models.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
@@ -17,9 +18,10 @@ import 'png_download_stub.dart'
 /// address the website is running at. The "/#" makes it work on any hosting
 /// (the website reads the part after the "#" to open the right room page).
 String roomPortalUrl(Room room) {
-  final base = AppConfig.portalBaseUrl.isNotEmpty
-      ? AppConfig.portalBaseUrl
-      : (kIsWeb ? Uri.base.origin : '');
+  final base = AppConfig.portalBaseUrlForMode(
+    useEmulators: useFirebaseEmulators,
+    webOrigin: kIsWeb ? Uri.base.origin : '',
+  );
   return '$base/#/portal/room/${room.id}';
 }
 

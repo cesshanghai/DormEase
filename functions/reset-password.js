@@ -2,14 +2,24 @@
 //
 // Usage (PowerShell, inside the "functions" folder):
 //   $env:GOOGLE_APPLICATION_CREDENTIALS = "C:\dormease-secrets\serviceAccountKey.json"
+//   $env:DORMEASE_LIVE_PROJECT_CONFIRMATION = "dormease-1e968"
 //   node reset-password.js <username-or-email>
 
 const admin = require('firebase-admin');
 const crypto = require('crypto');
 
 const PROJECT_ID = 'dormease-1e968';
+const PROJECT_CONFIRMATION_ENV = 'DORMEASE_LIVE_PROJECT_CONFIRMATION';
 
 async function main() {
+  if (process.env[PROJECT_CONFIRMATION_ENV] !== PROJECT_ID) {
+    console.error(
+      `Refusing to modify a live account. Set ${PROJECT_CONFIRMATION_ENV}=${PROJECT_ID} ` +
+      'only after verifying that this is the intended live project and account.',
+    );
+    process.exit(1);
+  }
+
   const input = (process.argv[2] || '').trim().toLowerCase();
   if (!input) {
     console.error('Usage: node reset-password.js <username-or-email>');

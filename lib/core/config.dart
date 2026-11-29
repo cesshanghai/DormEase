@@ -11,6 +11,14 @@ class AppConfig {
   /// (a QR made with "localhost" cannot be opened by a phone).
   static const String portalBaseUrl = 'https://dormease-1e968.web.app';
 
+  /// In emulator mode room QR codes must stay on the Admin web origin rather
+  /// than silently sending QA users to the live portal.
+  static String portalBaseUrlForMode({
+    required bool useEmulators,
+    required String webOrigin,
+  }) =>
+      useEmulators ? webOrigin : portalBaseUrl;
+
   static const cloudName = 'dhhyy5czz';
   static const uploadPreset = 'dormease_unsigned';
 }

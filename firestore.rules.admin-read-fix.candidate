@@ -1,0 +1,97 @@
+rules_version = '2';
+
+// DormEase security rules. These really enforce the billing rules:
+// a modified app cannot bypass them.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow create, delete: if isAdmin();
+      // A resident may only clear her own "must change password" flag.
+      allow update: if isAdmin()
+        || (isOwner(uid)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword']));
+    }
+
+    match /rooms/{id} {
+      // Visitors who scan a room QR code (not signed in) may open ONE room by its id.
+      // Only signed-in users can list all rooms.
+      allow get: if true;
+      allow list: if signedIn();
+      allow write: if isAdmin();
+    }
+
+    match /tenants/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      allow write: if isAdmin();
+    }
+
+    match /staff/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    // A bill is created ONLY by the admin (Generate Billing).
+    match /bills/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.tenantId == request.auth.uid);
+      allow create, delete: if isAdmin();
+      allow update: if isAdmin()
+        // A resident can only attach GCash proof (the Cloudinary URL) to HER OWN open bill:
+        // unpaid, no proof yet. No bill = nothing to update = request denied.
+        || (signedIn()
+            && resource.data.tenantId == request.auth.uid
+            && resource.data.status == 'pending'
+            && resource.data.hasProof == false
+            && request.resource.data.hasProof == true
+            && request.resource.data.paymentMethod == 'GCash'
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['hasProof', 'proofUrl', 'paymentMethod', 'proofSubmittedAt', 'rejectionReason']));
+    }
+
+    // Counter for Official Receipt numbers.
+    match /counters/{id} {
+      allow read, write: if isAdmin();
+    }
+
+    match /maintenance/{id} {
+      allow read: if isAdmin() || (signedIn() && resource.data.tenantId == request.auth.uid);
+      allow create: if isAdmin()
+        || (signedIn()
+            && request.resource.data.tenantId == request.auth.uid
+            && request.resource.data.status == 'pending');
+      allow update, delete: if isAdmin();
+    }
+
+    match /announcements/{id} {
+      // Signed-in users see everything. Visitors (not signed in) only see
+      // Public and Guests-only announcements, never Private ones.
+      allow read: if signedIn() || resource.data.audience in ['public', 'guests'];
+      allow write: if isAdmin();
+    }
+
+    // Admin-only reads for reservation records used by Admin room/tenant screens.
+    // Client writes remain denied; reservation changes are server-authoritative.
+    match /roomBedAssignments/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Admin-only reads for guest applications.
+    // Submission and lifecycle changes are handled by callable Functions.
+    match /guestApplications/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+  }
+}

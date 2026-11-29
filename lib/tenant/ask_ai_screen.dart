@@ -15,6 +15,7 @@ class AskAiScreen extends StatefulWidget {
   final AppUser user;
   final Tenant? tenant;
   final List<Bill> bills;
+  final bool billingDataUnavailable;
 
   /// Space under the input row. The QR button sticks up above the bottom bar, so the
   /// shell passes a bigger gap when the bar is showing and a small one while typing.
@@ -24,6 +25,7 @@ class AskAiScreen extends StatefulWidget {
       required this.user,
       required this.tenant,
       required this.bills,
+      this.billingDataUnavailable = false,
       this.bottomGap = 36});
 
   @override
@@ -73,7 +75,10 @@ class _AskAiScreenState extends State<AskAiScreen> {
     await Future<void>.delayed(const Duration(milliseconds: 600));
     if (!mounted) return;
     final reply = AskAiService.answer(text,
-        user: widget.user, tenant: widget.tenant, bills: widget.bills);
+        user: widget.user,
+        tenant: widget.tenant,
+        bills: widget.bills,
+        billingDataUnavailable: widget.billingDataUnavailable);
     setState(() {
       _messages.add(_Msg(reply, mine: false));
       _typing = false;
@@ -96,67 +101,78 @@ class _AskAiScreenState extends State<AskAiScreen> {
       body: Column(
         children: [
           Expanded(
-            child: ListView(
-              controller: _scroll,
-              padding: const EdgeInsets.all(16),
-              children: [
-                for (final m in _messages) _Bubble(m),
-                if (_typing)
-                  const _Bubble(_Msg('Typing...', mine: false), faded: true),
-                if (_messages.length == 1) ...[
-                  const SizedBox(height: 8),
-                  Wrap(
-                    spacing: 8,
-                    runSpacing: 8,
-                    children: [
-                      for (final s in AskAiService.suggestions)
-                        ActionChip(
-                          label:
-                              Text(s, style: const TextStyle(fontSize: 12.5)),
-                          backgroundColor: Colors.white,
-                          side: const BorderSide(color: Color(0xFFE5E5E5)),
-                          onPressed: () => _send(s),
-                        ),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: ListView(
+                  controller: _scroll,
+                  padding: const EdgeInsets.all(16),
+                  children: [
+                    for (final m in _messages) _Bubble(m),
+                    if (_typing)
+                      const _Bubble(_Msg('Typing...', mine: false),
+                          faded: true),
+                    if (_messages.length == 1) ...[
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final s in AskAiService.suggestions)
+                            ActionChip(
+                              label: Text(s,
+                                  style: const TextStyle(fontSize: 12.5)),
+                              backgroundColor: Colors.white,
+                              side: const BorderSide(color: Color(0xFFE5E5E5)),
+                              onPressed: () => _send(s),
+                            ),
+                        ],
+                      ),
                     ],
-                  ),
-                ],
-              ],
+                  ],
+                ),
+              ),
             ),
           ),
           SafeArea(
             top: false,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(12, 6, 12, widget.bottomGap),
-              child: Row(
-                children: [
-                  Expanded(
-                    child: TextField(
-                      controller: _input,
-                      textInputAction: TextInputAction.send,
-                      onSubmitted: (_) => _send(),
-                      decoration: InputDecoration(
-                        hintText: 'Type your question...',
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 16, vertical: 12),
-                        border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide:
-                                const BorderSide(color: Color(0xFFD4D4D4))),
-                        enabledBorder: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(24),
-                            borderSide:
-                                const BorderSide(color: Color(0xFFD4D4D4))),
+            child: Center(
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 720),
+                child: Padding(
+                  padding: EdgeInsets.fromLTRB(12, 6, 12, widget.bottomGap),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: TextField(
+                          controller: _input,
+                          textInputAction: TextInputAction.send,
+                          onSubmitted: (_) => _send(),
+                          decoration: InputDecoration(
+                            hintText: 'Type your question...',
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                                horizontal: 16, vertical: 12),
+                            border: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide:
+                                    const BorderSide(color: Color(0xFFD4D4D4))),
+                            enabledBorder: OutlineInputBorder(
+                                borderRadius: BorderRadius.circular(24),
+                                borderSide:
+                                    const BorderSide(color: Color(0xFFD4D4D4))),
+                          ),
+                        ),
                       ),
-                    ),
+                      const SizedBox(width: 8),
+                      IconButton.filled(
+                        style: IconButton.styleFrom(backgroundColor: kMaroon),
+                        onPressed: _typing ? null : _send,
+                        icon: const Icon(Icons.send_rounded, size: 20),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 8),
-                  IconButton.filled(
-                    style: IconButton.styleFrom(backgroundColor: kMaroon),
-                    onPressed: _typing ? null : _send,
-                    icon: const Icon(Icons.send_rounded, size: 20),
-                  ),
-                ],
+                ),
               ),
             ),
           ),
@@ -179,8 +195,9 @@ class _Bubble extends StatelessWidget {
       child: Container(
         margin: const EdgeInsets.only(bottom: 8),
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-        constraints:
-            BoxConstraints(maxWidth: MediaQuery.of(context).size.width * 0.78),
+        constraints: BoxConstraints(
+          maxWidth: (MediaQuery.of(context).size.width * 0.78).clamp(220, 560),
+        ),
         decoration: BoxDecoration(
           color: mine ? kMaroon : Colors.white,
           borderRadius: BorderRadius.only(

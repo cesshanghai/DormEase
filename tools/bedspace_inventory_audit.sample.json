@@ -1,0 +1,32 @@
+{
+  "asOf": "2026-11-26T00:00:00.000Z",
+  "rooms": [
+    {
+      "id": "SYNTHETIC-room-alpha",
+      "roomNumber": "Test Wing",
+      "capacity": 2,
+      "status": "available",
+      "assignmentVersion": 0
+    }
+  ],
+  "tenants": [
+    {
+      "id": "SYNTHETIC-tenant-001",
+      "roomId": "SYNTHETIC-room-alpha",
+      "bedNumber": "A",
+      "status": "active"
+    }
+  ],
+  "roomBedAssignments": [
+    {
+      "id": "SYNTHETIC-room-alpha_a",
+      "roomId": "SYNTHETIC-room-alpha",
+      "tenantId": "SYNTHETIC-tenant-001",
+      "bedNumber": "A",
+      "assignedAt": "2026-01-01T00:00:00.000Z"
+    }
+  ],
+  "guestApplications": [],
+  "applicationClaims": [],
+  "bedspaces": []
+}

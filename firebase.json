@@ -6,6 +6,10 @@
       "ignore": [
         "node_modules",
         ".git",
+        "**/*.test.js",
+        "reset-password.js",
+        "create-emulator-admin.js",
+        "show-emulator-oob-link.js",
         "firebase-debug.log",
         "firebase-debug.*.log"
       ]
@@ -13,6 +17,13 @@
   ],
   "firestore": {
     "rules": "firestore.rules"
+  },
+  "emulators": {
+    "auth": { "host": "127.0.0.1", "port": 9099 },
+    "firestore": { "host": "127.0.0.1", "port": 8080 },
+    "functions": { "host": "127.0.0.1", "port": 5001 },
+    "ui": { "enabled": false },
+    "singleProjectMode": true
   },
   "hosting": {
     "public": "build/web",

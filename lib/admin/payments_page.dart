@@ -1,29 +1,30 @@
+import 'dart:async';
 import 'dart:math';
 import 'dart:typed_data';
 
 import 'package:cloud_firestore/cloud_firestore.dart';
+import 'package:cloud_functions/cloud_functions.dart';
 import 'package:flutter/material.dart';
 import 'package:image_picker/image_picker.dart';
 
+import '../core/billing_period.dart';
+import '../core/input_validation.dart';
 import '../core/models.dart';
+import '../core/payment_error_message.dart';
 import '../core/services/cloudinary_service.dart';
 import '../core/services/db.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'admin_ui.dart';
 import 'admin_widgets.dart';
+import 'cancel_bill_dialog.dart';
+import 'payment_history_dialog.dart';
 import 'receipt_dialog.dart';
 
 DateTime _day(DateTime d) => DateTime(d.year, d.month, d.day);
-int _diffDays(DateTime a, DateTime b) => DateTime.utc(a.year, a.month, a.day)
-    .difference(DateTime.utc(b.year, b.month, b.day))
-    .inDays;
 bool _sameMonth(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month;
-bool _paidLate(Bill b) =>
-    b.isPaid &&
-    b.paymentDate != null &&
-    _diffDays(b.paymentDate!, b.dueDate) > 0;
+bool _paidLate(Bill b) => b.isSettled && b.overdueDays > 7;
 String _amt(double v) =>
     v == v.roundToDouble() ? v.toStringAsFixed(0) : v.toStringAsFixed(2);
 
@@ -40,18 +41,74 @@ class _PaymentsPageState extends State<PaymentsPage> {
   String _filter = 'all'; // all | due | overdue | awaiting | paid
   String _search = '';
   int _page = 0;
-  late DateTime _genMonth; // Generate Billing: month
-  late DateTime _due; // Generate Billing: due date
   late DateTime _view; // table + stats month
   bool _generating = false;
+  bool _refreshingLateFees = false;
+  ({
+    int created,
+    int skipped,
+    List<Map<String, String>> exceptions,
+    int cancelled,
+    String month,
+  })? _cycleResult;
+  String? _cycleError;
+  final ScrollController _tableScroll = ScrollController();
+  final Set<String> _busyBillActions = {};
+  final Set<String> _loadingPaymentHistory = {};
+
+  Future<void> _refreshLateFees() async {
+    if (!mounted || _refreshingLateFees) return;
+    _refreshingLateFees = true;
+    try {
+      await Db.refreshLateFees();
+    } catch (_) {
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(
+            content: const Text(
+              'Could not refresh late fees. Displayed bill balances may be out of date.',
+            ),
+            action: SnackBarAction(
+              label: 'Retry',
+              onPressed: () {
+                _refreshLateFees();
+              },
+            ),
+          ),
+        );
+      }
+    } finally {
+      _refreshingLateFees = false;
+    }
+  }
+
+  Future<void> _runBillAction(Bill bill, Future<void> Function() action,
+      {required String success, required String failure}) async {
+    if (!mounted || !_busyBillActions.add(bill.id)) return;
+    setState(() {});
+    try {
+      await action();
+      if (mounted) toast(context, success);
+    } catch (_) {
+      if (mounted) toast(context, failure);
+    } finally {
+      _busyBillActions.remove(bill.id);
+      if (mounted) setState(() {});
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     final now = DateTime.now();
-    _genMonth = DateTime(now.year, now.month);
-    _due = DateTime(now.year, now.month, 1);
     _view = DateTime(now.year, now.month);
+    _refreshLateFees();
+  }
+
+  @override
+  void dispose() {
+    _tableScroll.dispose();
+    super.dispose();
   }
 
   Future<DateTime?> _pickDay(DateTime initial, {String? help}) =>
@@ -62,22 +119,6 @@ class _PaymentsPageState extends State<PaymentsPage> {
         lastDate: DateTime(2036),
         helpText: help,
       );
-
-  Future<void> _pickGenMonth() async {
-    final d =
-        await _pickDay(_genMonth, help: 'Pick any day in the billing month');
-    if (d != null) {
-      setState(() {
-        _genMonth = DateTime(d.year, d.month);
-        _due = DateTime(d.year, d.month, 1);
-      });
-    }
-  }
-
-  Future<void> _pickDue() async {
-    final d = await _pickDay(_due);
-    if (d != null) setState(() => _due = d);
-  }
 
   Future<void> _pickView() async {
     final d = await _pickDay(_view, help: 'Pick any day in the month to show');
@@ -90,25 +131,59 @@ class _PaymentsPageState extends State<PaymentsPage> {
   }
 
   Future<void> _generate() async {
-    final ok = await confirmDialog(
-      context,
-      title: 'Generate Billing?',
-      message:
-          'This creates one bill for every Active resident for ${fmtMonth(_genMonth)}, due ${fmtDate(_due)}.\n\n'
-          "Amount is each resident's room rate. Residents who already have a bill that month, or who move in after it, are skipped.",
-      yes: 'Generate',
-    );
-    if (!ok) return;
-    setState(() => _generating = true);
+    if (_generating) return;
+    setState(() {
+      _generating = true;
+      _cycleError = null;
+    });
     try {
-      final r = await Db.generateBilling(_genMonth, _due);
+      final month = '${_view.year}-${_view.month.toString().padLeft(2, '0')}';
+      final preview = await Db.previewTenantBillingCycles(month);
+      if (!mounted) return;
+      final confirm = await showDialog<bool>(
+        context: context,
+        builder: (_) => _BillingCyclePreviewDialog(
+          month: month,
+          preview: preview,
+        ),
+      );
+      if (confirm != true || !mounted) return;
+      final generated = await Db.generateTenantBillingCycles(
+        targetMonth: month,
+        previewFingerprint: preview['fingerprint'] as String,
+      );
       if (mounted) {
-        await infoDialog(context, 'Billing Generated',
-            '${r.created} bills created, ${r.skipped} skipped.');
+        final rawExceptions =
+            (generated['exceptionDetails'] as List? ?? const [])
+                .whereType<Map>()
+                .map((item) => <String, String>{
+                      'tenantName': item['tenantName']?.toString() ?? 'Tenant',
+                      'reason': item['reason']?.toString() ?? 'Needs review.',
+                    })
+                .toList();
+        setState(() => _cycleResult = (
+              created: (generated['created'] as num).toInt(),
+              skipped: (generated['skipped'] as num).toInt(),
+              exceptions: rawExceptions,
+              cancelled: (generated['cancelledPeriods'] as num? ?? 0).toInt(),
+              month: month,
+            ));
+      }
+    } on FirebaseFunctionsException catch (error) {
+      if (mounted) {
+        setState(() => _cycleError = error.message?.trim().isNotEmpty == true
+            ? error.message!.trim()
+            : 'Billing cycle check failed (${error.code}). Please retry.');
+      }
+    } on TimeoutException {
+      if (mounted) {
+        setState(() => _cycleError =
+            'Billing preview or generation timed out. Refresh the page before retrying.');
       }
     } catch (_) {
       if (mounted) {
-        toast(context, 'Could not generate billing. Check your connection.');
+        setState(() => _cycleError =
+            'Billing cycle check failed. Check the connection and retry.');
       }
     } finally {
       if (mounted) setState(() => _generating = false);
@@ -117,7 +192,13 @@ class _PaymentsPageState extends State<PaymentsPage> {
 
   Future<void> _openPayment(List<Tenant> tenants, List<Bill> bills,
       {Bill? existing}) async {
-    final rooms = await Db.rooms().first;
+    final List<Room> rooms;
+    try {
+      rooms = await Db.rooms().first;
+    } catch (_) {
+      if (mounted) toast(context, 'Could not load rooms for this payment.');
+      return;
+    }
     if (!mounted) return;
     if (existing != null && !tenants.any((t) => t.id == existing.tenantId)) {
       toast(context, 'Tenant record not found.');
@@ -127,11 +208,11 @@ class _PaymentsPageState extends State<PaymentsPage> {
       context: context,
       barrierDismissible: false,
       builder: (_) => _ManualPaymentDialog(
-          tenants: tenants,
-          bills: bills,
-          rooms: rooms,
-          existing: existing,
-          adminUid: widget.admin.uid),
+        tenants: tenants,
+        bills: bills,
+        rooms: rooms,
+        existing: existing,
+      ),
     );
     if (saved == true && mounted) {
       toast(context, 'Payment recorded and marked as Paid.');
@@ -157,30 +238,57 @@ class _PaymentsPageState extends State<PaymentsPage> {
             final byId = {for (final t in tenants) t.id: t};
 
             // ---- period (month shown in the table and the stat cards)
-            final period =
-                all.where((b) => _sameMonth(b.dueDate, _view)).toList();
-            final target = period.fold<double>(0, (s, b) => s + b.amount);
-            final collected = period
-                .where((b) => b.isPaid)
-                .fold<double>(0, (s, b) => s + b.amount + b.lateFee);
+            final period = all
+                .where((bill) => _sameMonth(
+                      billingPeriodMonth(
+                        periodStart: bill.periodStart,
+                        legacyMonth: bill.month,
+                        dueDate: bill.dueDate,
+                      ),
+                      _view,
+                    ))
+                .toList();
+            final billablePeriod =
+                period.where((bill) => !bill.isCancelled).toList();
+            final tenantsWithBillsInView =
+                billablePeriod.map((bill) => bill.tenantId).toSet();
+            final activeTenantCount =
+                tenants.where((tenant) => tenant.status == 'active').length;
+            final activeWithoutBillInView = tenants
+                .where((tenant) =>
+                    tenant.status == 'active' &&
+                    !tenantsWithBillsInView.contains(tenant.id))
+                .length;
+            final target = billablePeriod.fold<double>(
+                0, (s, b) => s + b.amount + b.lateFee);
+            final collected = billablePeriod.fold<double>(
+                0, (s, b) => s + b.verifiedPaymentAmount);
             final pct = target <= 0
                 ? 0
                 : (collected / target * 100).round().clamp(0, 100);
-            final awaiting =
-                period.where((b) => b.state == BillState.awaiting).toList();
-            final overdue =
-                period.where((b) => b.state == BillState.overdue).toList();
-            final paidLate = period.where(_paidLate).toList();
+            final awaiting = billablePeriod
+                .where((b) => b.state == BillState.awaiting)
+                .toList();
+            final overdue = billablePeriod
+                .where((b) =>
+                    b.state == BillState.overdue ||
+                    b.state == BillState.overduePartiallyPaid)
+                .toList();
+            final needsReview = billablePeriod
+                .where((b) => b.state == BillState.needsReview)
+                .toList();
+            final paidLate = billablePeriod.where(_paidLate).toList();
             double sumOf(List<Bill> l) =>
-                l.fold<double>(0, (s, b) => s + b.amount + b.lateFee);
+                l.fold<double>(0, (s, b) => s + b.outstandingBalance);
 
             // ---- filter + page
             final q = _search.trim().toLowerCase();
             final shown = period.where((b) {
               final okState = _filter == 'all' || b.state.name == _filter;
+              final currentRoom = byId[b.tenantId]?.roomNumber ?? b.roomNumber;
               final okSearch = q.isEmpty ||
                   b.tenantName.toLowerCase().contains(q) ||
-                  b.roomNumber.toLowerCase().contains(q);
+                  currentRoom.toLowerCase().contains(q);
               return okState && okSearch;
             }).toList();
             final pages = max(1, (shown.length / _pageSize).ceil());
@@ -188,10 +296,12 @@ class _PaymentsPageState extends State<PaymentsPage> {
             final slice = shown.skip(page * _pageSize).take(_pageSize).toList();
 
             return ListView(
-              padding: const EdgeInsets.all(32),
+              padding: EdgeInsets.all(
+                MediaQuery.sizeOf(context).width < 700 ? 16 : 24,
+              ),
               children: [
                 PageHero(
-                  eyebrow: 'Tenant Inventory',
+                  eyebrow: 'Finance & Collections',
                   title: 'Payments Management',
                   subtitle:
                       'Track tenant rental collections, verify payment receipts, and reconcile accounts.',
@@ -210,9 +320,37 @@ class _PaymentsPageState extends State<PaymentsPage> {
                   awaitingSum: sumOf(awaiting),
                   overdue: overdue,
                   overdueSum: sumOf(overdue),
+                  needsReview: needsReview,
+                  needsReviewSum: sumOf(needsReview),
                   paidLate: paidLate,
-                  lateTotal: sumOf(overdue) + sumOf(paidLate),
+                  lateTotal: sumOf(overdue) +
+                      paidLate.fold<double>(0,
+                          (total, bill) => total + bill.verifiedPaymentAmount),
                 ),
+                if (activeWithoutBillInView > 0) ...[
+                  const SizedBox(height: 12),
+                  _BillingCoverageNote(
+                    missingCount: activeWithoutBillInView,
+                    activeCount: activeTenantCount,
+                    month: fmtMonth(_view),
+                  ),
+                ],
+                if (_cycleResult case final result?) ...[
+                  const SizedBox(height: 12),
+                  _BillingCycleResultBanner(
+                    result: result,
+                    onDismiss: () => setState(() => _cycleResult = null),
+                  ),
+                ],
+                if (_cycleError case final message?) ...[
+                  const SizedBox(height: 12),
+                  _BillingCycleErrorBanner(
+                    message: message,
+                    busy: _generating,
+                    onRetry: _generate,
+                    onDismiss: () => setState(() => _cycleError = null),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 _filters(),
                 const SizedBox(height: 16),
@@ -247,7 +385,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                   style: TextStyle(fontWeight: FontWeight.w700, fontSize: 15)),
               SizedBox(height: 2),
               Text(
-                'Creates one bill for every Active resident. Residents who already have a bill that month are skipped.',
+                'Each Active tenant is billed on their official move-in anniversary. Period dates are saved on each bill.',
                 style: TextStyle(fontSize: 12, color: Colors.black54),
               ),
             ],
@@ -255,28 +393,14 @@ class _PaymentsPageState extends State<PaymentsPage> {
         ),
       ],
     );
-    final controls = Wrap(
-      spacing: 14,
-      runSpacing: 12,
-      crossAxisAlignment: WrapCrossAlignment.end,
-      children: [
-        SizedBox(
-            width: 185,
-            child: LabeledField('Billing month',
-                DateField(text: fmtMonth(_genMonth), onTap: _pickGenMonth))),
-        SizedBox(
-            width: 160,
-            child: LabeledField('Due date',
-                DateField(text: fmtSlashDate(_due), onTap: _pickDue))),
-        SizedBox(
-          width: 170,
-          child: GradientButton(
-              label: _generating ? 'Generating...' : 'Generate Billing',
-              icon: Icons.edit_calendar_outlined,
-              height: 46,
-              onPressed: _generating ? null : _generate),
-        ),
-      ],
+    final controls = SizedBox(
+      width: 190,
+      child: GradientButton(
+        label: _generating ? 'Checking...' : 'Run Cycle Check',
+        icon: Icons.event_repeat_outlined,
+        height: 46,
+        onPressed: _generating ? null : _generate,
+      ),
     );
     return AppCard(
       padding: const EdgeInsets.all(20),
@@ -302,6 +426,8 @@ class _PaymentsPageState extends State<PaymentsPage> {
     required double awaitingSum,
     required List<Bill> overdue,
     required double overdueSum,
+    required List<Bill> needsReview,
+    required double needsReviewSum,
     required List<Bill> paidLate,
     required double lateTotal,
   }) {
@@ -339,16 +465,28 @@ class _PaymentsPageState extends State<PaymentsPage> {
               const Color(0xFFD97706)),
         ]),
       ),
+      if (needsReview.isNotEmpty)
+        _StatCard(
+          label: 'Needs review',
+          value: money(needsReviewSum),
+          child: _MiniChip(
+            '${needsReview.length} unsupported bill status${needsReview.length == 1 ? '' : 'es'}',
+            const Color(0xFFE5E7EB),
+            const Color(0xFF4B5563),
+          ),
+        ),
       _StatCard(
         label: 'Billing period',
         value: fmtMonth(_view),
-        child: const Text('Showing records due this month',
+        child: const Text('Showing bills by their saved due date',
             style: TextStyle(fontSize: 12, color: Colors.black54)),
       ),
     ];
     return LayoutBuilder(builder: (context, cons) {
-      const gap = 16.0;
-      final perRow = cons.maxWidth >= 1000 ? 4 : (cons.maxWidth >= 520 ? 2 : 1);
+      const gap = 12.0;
+      final perRow = cons.maxWidth >= 1100
+          ? (cards.length == 4 ? 4 : 3)
+          : (cons.maxWidth >= 560 ? 2 : 1);
       final w = (cons.maxWidth - gap * (perRow - 1)) / perRow;
       return Wrap(
           spacing: gap,
@@ -390,11 +528,22 @@ class _PaymentsPageState extends State<PaymentsPage> {
             value: _filter,
             items: const [
               DropdownMenuItem(value: 'all', child: Text('All Statuses')),
+              DropdownMenuItem(value: 'upcoming', child: Text('Upcoming')),
               DropdownMenuItem(value: 'due', child: Text('Due')),
+              DropdownMenuItem(
+                  value: 'gracePeriod', child: Text('Grace period')),
+              DropdownMenuItem(
+                  value: 'partiallyPaid', child: Text('Partially paid')),
               DropdownMenuItem(value: 'overdue', child: Text('Overdue')),
+              DropdownMenuItem(
+                  value: 'overduePartiallyPaid',
+                  child: Text('Overdue · Partially paid')),
               DropdownMenuItem(
                   value: 'awaiting', child: Text('Awaiting verification')),
               DropdownMenuItem(value: 'paid', child: Text('Paid')),
+              DropdownMenuItem(value: 'cancelled', child: Text('Cancelled')),
+              DropdownMenuItem(
+                  value: 'needsReview', child: Text('Needs review')),
             ],
             onChanged: (v) => setState(() {
               _filter = v ?? 'all';
@@ -425,8 +574,9 @@ class _PaymentsPageState extends State<PaymentsPage> {
   }
 
   // ------------------------------------------------------------------ table
-  // Column flex: tenant, room, amount, method, due date, status, proof, actions
-  static const _flex = [28, 9, 14, 11, 14, 17, 18, 15];
+  // Column flex: tenant, room, balance, method, due date, status, proof, actions.
+  // Narrow layouts scroll instead of compressing values into crowded cells.
+  static const _flex = [21, 10, 25, 8, 9, 12, 10, 15];
 
   Widget _table(List<Bill> slice, int total, int page, int pages,
       Map<String, Tenant> byId, List<Tenant> tenants, List<Bill> all) {
@@ -453,64 +603,72 @@ class _PaymentsPageState extends State<PaymentsPage> {
         borderRadius: BorderRadius.circular(16),
         child: LayoutBuilder(
           builder: (context, cons) {
-            final width = max(cons.maxWidth, 1120.0);
+            if (cons.maxWidth < 980) {
+              return Column(
+                children: [
+                  if (slice.isEmpty)
+                    _emptyPaymentList(total: total)
+                  else
+                    for (final bill in slice)
+                      _paymentCard(bill, byId[bill.tenantId], tenants, all),
+                  _tableFooter(slice.length, total, page, pages),
+                ],
+              );
+            }
+            const minimumTableWidth = 1260.0;
+            final width = max(cons.maxWidth, minimumTableWidth);
             return Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                SingleChildScrollView(
-                  scrollDirection: Axis.horizontal,
-                  child: SizedBox(
-                    width: width,
-                    child: Column(
+                if (cons.maxWidth < minimumTableWidth)
+                  const Padding(
+                    padding: EdgeInsets.fromLTRB(16, 10, 16, 0),
+                    child: Row(
                       children: [
-                        Container(
-                          color: const Color(0xFFFAFAFA),
-                          padding: const EdgeInsets.symmetric(
-                              horizontal: 20, vertical: 16),
-                          child: Row(children: [
-                            head(0, 'Tenants'),
-                            head(1, 'Room'),
-                            head(2, 'Amount'),
-                            head(3, 'Method'),
-                            head(4, 'Due date'),
-                            head(5, 'Status'),
-                            head(6, 'Proof'),
-                            head(7, 'Actions', right: true),
-                          ]),
-                        ),
-                        if (slice.isEmpty)
-                          const Padding(
-                            padding: EdgeInsets.all(40),
-                            child: Text('No bills found for this month.',
-                                style: TextStyle(color: Colors.black54)),
-                          ),
-                        for (final b in slice)
-                          _row(b, cell, byId[b.tenantId], tenants, all),
+                        Icon(Icons.swap_horiz_rounded,
+                            size: 16, color: Colors.black45),
+                        SizedBox(width: 6),
+                        Text(
+                            'Scroll horizontally to reach all columns and actions',
+                            style:
+                                TextStyle(fontSize: 11, color: Colors.black54)),
                       ],
                     ),
                   ),
-                ),
-                Container(
-                  decoration: const BoxDecoration(
-                      border: Border(top: BorderSide(color: kLineColor))),
-                  padding:
-                      const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
-                  child: Wrap(
-                    alignment: WrapAlignment.spaceBetween,
-                    crossAxisAlignment: WrapCrossAlignment.center,
-                    runSpacing: 8,
-                    children: [
-                      Text(
-                          'Showing ${slice.length} of $total payment${total == 1 ? '' : 's'}',
-                          style: const TextStyle(
-                              fontSize: 12.5, color: Colors.black54)),
-                      PagerBar(
-                          page: page,
-                          pages: pages,
-                          onPage: (p) => setState(() => _page = p)),
-                    ],
+                Scrollbar(
+                  controller: _tableScroll,
+                  thumbVisibility: true,
+                  child: SingleChildScrollView(
+                    controller: _tableScroll,
+                    scrollDirection: Axis.horizontal,
+                    child: SizedBox(
+                      width: width,
+                      child: Column(
+                        children: [
+                          Container(
+                            color: const Color(0xFFFAFAFA),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 16),
+                            child: Row(children: [
+                              head(0, 'Tenants'),
+                              head(1, 'Room'),
+                              head(2, 'Bill & balance'),
+                              head(3, 'Method'),
+                              head(4, 'Due date'),
+                              head(5, 'Status'),
+                              head(6, 'Proof'),
+                              head(7, 'Actions', right: true),
+                            ]),
+                          ),
+                          if (slice.isEmpty) _emptyPaymentList(total: total),
+                          for (final b in slice)
+                            _row(b, cell, byId[b.tenantId], tenants, all),
+                        ],
+                      ),
+                    ),
                   ),
                 ),
+                _tableFooter(slice.length, total, page, pages),
               ],
             );
           },
@@ -519,14 +677,251 @@ class _PaymentsPageState extends State<PaymentsPage> {
     );
   }
 
+  Widget _emptyPaymentList({required int total}) => Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 36),
+        child: Column(
+          children: [
+            const Icon(Icons.receipt_long_outlined,
+                size: 26, color: Color(0xFF98A2B3)),
+            const SizedBox(height: 8),
+            Text(
+              total == 0 && _search.trim().isEmpty && _filter == 'all'
+                  ? 'No bills with a due date in this month.'
+                  : 'No bills match the current search or filters.',
+              textAlign: TextAlign.center,
+              style: const TextStyle(color: Colors.black54),
+            ),
+          ],
+        ),
+      );
+
+  Widget _tableFooter(int visible, int total, int page, int pages) => Container(
+        decoration: const BoxDecoration(
+            border: Border(top: BorderSide(color: kLineColor))),
+        padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+        child: Wrap(
+          alignment: WrapAlignment.spaceBetween,
+          crossAxisAlignment: WrapCrossAlignment.center,
+          runSpacing: 8,
+          children: [
+            Text('Showing $visible of $total payment${total == 1 ? '' : 's'}',
+                style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+            PagerBar(
+                page: page,
+                pages: pages,
+                onPage: (p) => setState(() => _page = p)),
+          ],
+        ),
+      );
+
+  Widget _paymentCard(
+      Bill bill, Tenant? tenant, List<Tenant> tenants, List<Bill> all) {
+    final room = _paymentRoomLabel(tenant?.roomNumber ?? bill.roomNumber);
+    final contact = tenant?.contactNumber;
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: const BoxDecoration(
+        border: Border(top: BorderSide(color: kLineColor)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            InitialsAvatar(bill.tenantName),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(bill.tenantName,
+                        style: const TextStyle(fontWeight: FontWeight.w700)),
+                    Text(contact?.isNotEmpty == true ? contact! : bill.month,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            fontSize: 12, color: Colors.black54)),
+                    const SizedBox(height: 7),
+                    _status(bill),
+                  ]),
+            ),
+            if (room != null)
+              Flexible(
+                child: Text(room,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    textAlign: TextAlign.end,
+                    style: const TextStyle(fontWeight: FontWeight.w600)),
+              ),
+          ]),
+          const SizedBox(height: 14),
+          _mobileBalanceSummary(bill),
+          const SizedBox(height: 10),
+          Wrap(spacing: 16, runSpacing: 8, children: [
+            _paymentMeta('Due date', fmtDate(bill.dueDate)),
+            _paymentMeta('Method', bill.paymentMethod ?? '—'),
+            if (bill.periodStart != null && bill.periodEnd != null)
+              _paymentMeta(
+                  'Billing period', '${bill.periodStart} – ${bill.periodEnd}'),
+            if (bill.overdueDays > 0)
+              _paymentMeta('Overdue', '${bill.overdueDays} days'),
+          ]),
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 12,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _proof(bill, tenant),
+              _paymentActions(bill, tenants, all),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _mobileBalanceSummary(Bill bill) => Container(
+        width: double.infinity,
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFAF8F8),
+          borderRadius: BorderRadius.circular(10),
+          border: Border.all(color: kLineColor),
+        ),
+        child: Column(children: [
+          Row(children: [
+            Expanded(child: _balanceLine('Rent', money(bill.amount))),
+            const SizedBox(width: 12),
+            Expanded(child: _balanceLine('Paid', money(bill.rentPaid))),
+          ]),
+          const SizedBox(height: 7),
+          _balanceLine('Rent balance', money(bill.rentOutstanding)),
+          const SizedBox(height: 4),
+          _balanceLine('Late fee remaining', money(bill.lateFeeOutstanding)),
+          const Divider(height: 14),
+          _balanceLine('Total outstanding', money(bill.outstandingBalance),
+              prominent: true),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _loadingPaymentHistory.contains(bill.id)
+                  ? null
+                  : () => _showPaymentHistory(bill),
+              icon: _loadingPaymentHistory.contains(bill.id)
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : const Icon(Icons.history, size: 16),
+              label: Text(_loadingPaymentHistory.contains(bill.id)
+                  ? 'Loading history'
+                  : 'Payment history'),
+            ),
+          ),
+        ]),
+      );
+
+  Widget _balanceLine(String label, String amount, {bool prominent = false}) =>
+      Row(children: [
+        Expanded(
+            child: Text(label,
+                style: TextStyle(
+                    fontSize: prominent ? 13 : 12,
+                    fontWeight:
+                        prominent ? FontWeight.w700 : FontWeight.w400))),
+        Text(amount,
+            style: TextStyle(
+                fontSize: prominent ? 15 : 12,
+                fontWeight: FontWeight.w700,
+                color: prominent ? kMaroonDark : kTextPrimary)),
+      ]);
+
+  Widget _paymentMeta(String label, String value) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label.toUpperCase(),
+              style: const TextStyle(
+                  fontSize: 10, letterSpacing: .4, color: Colors.black45)),
+          const SizedBox(height: 2),
+          Text(value,
+              style:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w600)),
+        ],
+      );
+
+  Widget _paymentActions(Bill bill, List<Tenant> tenants, List<Bill> all) {
+    final canPerformPaymentAction =
+        bill.status == 'pending' || bill.status == 'partially_paid';
+    final canCancel = bill.status == 'pending' &&
+        !bill.hasProof &&
+        bill.proofUrl == null &&
+        bill.amountPaid == 0 &&
+        bill.receiptNo == null;
+    final canRemind = canPerformPaymentAction &&
+        !bill.isSettled &&
+        bill.state != BillState.awaiting;
+    final actionBusy = _busyBillActions.contains(bill.id);
+    VoidCallback? primaryAction;
+    if (!actionBusy) {
+      if (bill.state == BillState.needsReview) {
+        if (bill.proofUrl != null) primaryAction = () => _review(bill);
+      } else if (bill.state == BillState.awaiting) {
+        primaryAction = () => _review(bill);
+      } else if (bill.isSettled) {
+        primaryAction = () => _showPaymentHistory(bill);
+      } else if (canPerformPaymentAction) {
+        primaryAction = () => _openPayment(tenants, all, existing: bill);
+      }
+    }
+
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (actionBusy)
+          const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2)),
+        if (canRemind)
+          ActionIcon(
+              icon: Icons.send_outlined,
+              tooltip: 'Send reminder',
+              color: const Color(0xFFF59E0B),
+              onPressed: actionBusy ? null : () => _remind(bill)),
+        ActionIcon(
+          icon: Icons.edit_outlined,
+          tooltip: bill.state == BillState.awaiting
+              ? 'Review proof'
+              : bill.isSettled
+                  ? 'View payment history'
+                  : canPerformPaymentAction
+                      ? 'Record payment'
+                      : 'Review unsupported bill status',
+          onPressed: primaryAction,
+        ),
+        if (canCancel)
+          ActionIcon(
+              icon: Icons.block_outlined,
+              tooltip: 'Cancel bill',
+              color: const Color(0xFF9A3412),
+              onPressed: actionBusy ? null : () => _cancel(bill)),
+      ],
+    );
+  }
+
   Widget _row(Bill b, Widget Function(int, Widget) cell, Tenant? t,
       List<Tenant> tenants, List<Bill> all) {
-    final canRemind = b.state == BillState.due || b.state == BillState.overdue;
+    // Use the live tenant placement for the Payments table. The bill's room
+    // remains an immutable snapshot for financial/history views.
+    final currentRoom = _paymentRoomLabel(t?.roomNumber ?? b.roomNumber);
     final contact = t?.contactNumber;
     return Container(
       decoration: const BoxDecoration(
           border: Border(top: BorderSide(color: kLineColor))),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 10),
+      constraints: const BoxConstraints(minHeight: 112),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -554,22 +949,125 @@ class _PaymentsPageState extends State<PaymentsPage> {
             ]),
           ),
           cell(
-              1,
-              Text(b.roomNumber.isEmpty ? '—' : b.roomNumber,
-                  maxLines: 1, overflow: TextOverflow.ellipsis)),
+            1,
+            Tooltip(
+              message: currentRoom ?? 'Room not recorded',
+              child: Text(
+                currentRoom ?? '-',
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                softWrap: true,
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+            ),
+          ),
           cell(
             2,
             Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Text(money(b.amount),
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
-                  if (b.lateFee > 0)
-                    Text('+ ${money(b.lateFee)} penalty',
-                        style: const TextStyle(
-                            fontSize: 11, color: Color(0xFFD97706))),
-                ]),
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (b.state == BillState.needsReview)
+                  const Padding(
+                    padding: EdgeInsets.only(bottom: 10),
+                    child: Text(
+                      'This bill has an unsupported status. The proof is read-only here; resolve the bill data before verifying or rejecting it.',
+                      style: TextStyle(color: Color(0xFF4B5563)),
+                    ),
+                  ),
+                Text(
+                  'Rent ${money(b.amount)}  |  Paid ${money(b.rentPaid)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 12, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 5),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Text(
+                        'Rent balance',
+                        style: TextStyle(
+                          fontSize: 11,
+                          color: b.rentOutstanding > 0
+                              ? const Color(0xFF9A3412)
+                              : Colors.black54,
+                        ),
+                      ),
+                    ),
+                    Text(
+                      money(b.rentOutstanding),
+                      style: TextStyle(
+                        fontSize: 14,
+                        fontWeight: FontWeight.w700,
+                        color: b.outstandingBalance > 0
+                            ? const Color(0xFF9A3412)
+                            : const Color(0xFF475569),
+                      ),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Late fee remaining ${money(b.lateFeeOutstanding)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 11,
+                    color: b.lateFeeOutstanding > 0
+                        ? const Color(0xFFD97706)
+                        : Colors.black54,
+                  ),
+                ),
+                const SizedBox(height: 3),
+                Text(
+                  'Total outstanding ${money(b.outstandingBalance)}',
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    fontSize: 12,
+                    fontWeight: FontWeight.w700,
+                    color: b.outstandingBalance > 0
+                        ? const Color(0xFF9A3412)
+                        : const Color(0xFF475569),
+                  ),
+                ),
+                SizedBox(
+                  height: 16,
+                  child: Text(
+                    b.periodStart != null && b.periodEnd != null
+                        ? 'Period ${b.periodStart} - ${b.periodEnd}'
+                        : ' ',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 10, color: Colors.black45),
+                  ),
+                ),
+                TextButton.icon(
+                  onPressed: _loadingPaymentHistory.contains(b.id)
+                      ? null
+                      : () => _showPaymentHistory(b),
+                  icon: _loadingPaymentHistory.contains(b.id)
+                      ? const SizedBox(
+                          width: 14,
+                          height: 14,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.history, size: 14),
+                  label: Text(_loadingPaymentHistory.contains(b.id)
+                      ? 'Loading history'
+                      : 'Payment history'),
+                  style: TextButton.styleFrom(
+                    padding: EdgeInsets.zero,
+                    minimumSize: const Size(0, 20),
+                    tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                    visualDensity: VisualDensity.compact,
+                    textStyle: const TextStyle(fontSize: 11),
+                  ),
+                ),
+              ],
+            ),
           ),
           cell(
             3,
@@ -589,34 +1087,23 @@ class _PaymentsPageState extends State<PaymentsPage> {
                     ),
                   ),
           ),
-          cell(4, Text(fmtDate(b.dueDate))),
+          cell(
+            4,
+            Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              Text(fmtDate(b.dueDate)),
+              if (b.overdueDays > 0)
+                Text('${b.overdueDays} days overdue',
+                    style: const TextStyle(
+                        fontSize: 11, color: Color(0xFFD97706))),
+            ]),
+          ),
           cell(5, _status(b)),
           cell(6, _proof(b, t)),
           cell(
-            7,
-            Row(mainAxisAlignment: MainAxisAlignment.end, children: [
-              if (canRemind)
-                ActionIcon(
-                    icon: Icons.send_outlined,
-                    tooltip: 'Send reminder',
-                    color: const Color(0xFFF59E0B),
-                    onPressed: () => _remind(b)),
-              ActionIcon(
-                icon: Icons.edit_outlined,
-                tooltip: b.state == BillState.awaiting
-                    ? 'Review proof'
-                    : (b.isPaid ? 'Edit payment' : 'Record payment'),
-                onPressed: () => b.state == BillState.awaiting
-                    ? _review(b)
-                    : _openPayment(tenants, all, existing: b),
-              ),
-              ActionIcon(
-                  icon: Icons.delete_outline,
-                  tooltip: 'Delete bill',
-                  color: const Color(0xFFE11D48),
-                  onPressed: () => _delete(b)),
-            ]),
-          ),
+              7,
+              Align(
+                  alignment: Alignment.centerRight,
+                  child: _paymentActions(b, tenants, all))),
         ],
       ),
     );
@@ -625,12 +1112,19 @@ class _PaymentsPageState extends State<PaymentsPage> {
   Widget _status(Bill b) {
     String? caption;
     Color captionColor = Colors.black45;
-    if (b.state == BillState.overdue) {
+    if (b.state == BillState.upcoming) {
+      caption = 'Due ${fmtDate(b.dueDate)}';
+      captionColor = const Color(0xFF6D28D9);
+    } else if (b.state == BillState.overdue ||
+        b.state == BillState.overduePartiallyPaid) {
       caption = '${b.daysLate} day${b.daysLate == 1 ? '' : 's'} late';
       captionColor = const Color(0xFFE11D48);
-    } else if (b.isPaid) {
+    } else if (b.state == BillState.gracePeriod) {
+      caption = 'Grace period · ${b.daysLate}/7 days';
+      captionColor = const Color(0xFFD97706);
+    } else if (b.isSettled) {
       if (_paidLate(b)) {
-        final n = _diffDays(b.paymentDate!, b.dueDate);
+        final n = b.daysLate;
         caption = 'Paid $n day${n == 1 ? '' : 's'} late';
         captionColor = const Color(0xFFD97706);
       } else {
@@ -687,6 +1181,31 @@ class _PaymentsPageState extends State<PaymentsPage> {
   }
 
   // ------------------------------------------------------------------ actions
+  Future<void> _showPaymentHistory(Bill bill) async {
+    if (!mounted || !_loadingPaymentHistory.add(bill.id)) return;
+    setState(() {});
+    try {
+      await showDialog<void>(
+        context: context,
+        builder: (_) => PaymentHistoryDialog(
+          tenantName: bill.tenantName,
+          loadHistory: () => Db.billPaymentHistory(bill.id),
+          onReadError: (error) {
+            if (error is FirebaseException) {
+              debugPrint(
+                  'Payment history read failed at bills/{billId}/payments (${error.plugin}:${error.code}); project=${FirebaseFirestore.instance.app.options.projectId}.');
+            } else {
+              debugPrint('Payment history read failed (${error.runtimeType}).');
+            }
+          },
+        ),
+      );
+    } finally {
+      _loadingPaymentHistory.remove(bill.id);
+      if (mounted) setState(() {});
+    }
+  }
+
   Future<void> _review(Bill b) async {
     final isAwaiting = b.state == BillState.awaiting;
     final action = await showDialog<String>(
@@ -701,7 +1220,10 @@ class _PaymentsPageState extends State<PaymentsPage> {
             child: Column(
               mainAxisSize: MainAxisSize.min,
               children: [
-                Text('${money(b.amount)} · due ${fmtDate(b.dueDate)}'),
+                Text(
+                  'Submitted: ${money(b.proofAmount ?? b.outstandingBalance)} · '
+                  'Current balance: ${money(b.outstandingBalance)} · due ${fmtDate(b.dueDate)}',
+                ),
                 const SizedBox(height: 12),
                 if (b.proofUrl == null)
                   const Text('No image found.')
@@ -741,8 +1263,9 @@ class _PaymentsPageState extends State<PaymentsPage> {
     );
     if (!mounted || action == null) return;
     if (action == 'verify') {
-      await Db.verify(b, widget.admin.uid);
-      if (mounted) toast(context, 'Payment verified and marked as Paid.');
+      await _runBillAction(b, () => Db.verify(b),
+          success: 'Payment proof verified. The bill balance has been updated.',
+          failure: 'Could not verify this payment. Refresh and try again.');
     } else {
       await _reject(b);
     }
@@ -788,38 +1311,418 @@ class _PaymentsPageState extends State<PaymentsPage> {
       ),
     );
     if (ok == true) {
-      await Db.reject(b, reason.text.trim());
-      if (mounted) toast(context, 'Proof rejected. The bill is back to Due.');
+      final rejectionReason = reason.text.trim();
+      reason.dispose();
+      await _runBillAction(b, () => Db.reject(b, rejectionReason),
+          success: 'Proof rejected. The bill balance is open again.',
+          failure: 'Could not reject this proof. Refresh and try again.');
+    } else {
+      reason.dispose();
     }
   }
 
   Future<void> _remind(Bill b) async {
-    final isLate = b.state == BillState.overdue;
+    final isLate = b.state == BillState.overdue ||
+        b.state == BillState.overduePartiallyPaid;
     final message =
-        'Hi ${b.tenantName.split(' ').first}, this is a friendly reminder that your rent of ${money(b.amount)} '
+        'Hi ${b.tenantName.split(' ').first}, this is a friendly reminder that your rent balance of ${money(b.outstandingBalance)} '
         'for ${b.roomNumber} ${isLate ? 'is now overdue' : 'is due'}. Please settle on or before ${fmtDate(b.dueDate)}, '
         'or upload your proof of payment through the app.';
     final ok = await confirmDialog(context,
         title: 'Send Payment Reminder', message: message, yes: 'Send Reminder');
     if (!ok) return;
-    await Db.sendReminder(b, message);
-    if (mounted) toast(context, 'Reminder sent.');
+    await _runBillAction(b, () => Db.sendReminder(b, message),
+        success: 'Reminder sent.', failure: 'Could not send the reminder.');
   }
 
-  Future<void> _delete(Bill b) async {
-    final ok = await confirmDialog(
-      context,
-      title: 'Delete this bill?',
-      message:
-          '${b.tenantName} · ${money(b.amount)} · due ${fmtDate(b.dueDate)}. This cannot be undone.',
-      yes: 'Delete',
-      danger: true,
-    );
-    if (ok) await Db.deleteBill(b.id);
+  Future<void> _cancel(Bill b) async {
+    if (!_busyBillActions.add(b.id)) return;
+    setState(() {});
+    try {
+      final result = await showDialog<
+          ({
+            bool cancelled,
+            bool alreadyCancelled,
+          })>(
+        context: context,
+        builder: (_) => CancelBillDialog(
+          bill: b,
+          onSubmit: (reason) => Db.cancelBill(b.id, reason),
+        ),
+      );
+      if (mounted && result != null) {
+        toast(
+            context,
+            result.cancelled
+                ? 'Bill cancelled. The selected billing period will not be regenerated.'
+                : 'This bill was already cancelled.');
+      }
+    } finally {
+      _busyBillActions.remove(b.id);
+      if (mounted) setState(() {});
+    }
   }
 }
 
 // ===================================================================== small widgets
+
+class _BillingCyclePreviewDialog extends StatelessWidget {
+  final String month;
+  final Map<String, Object?> preview;
+  const _BillingCyclePreviewDialog(
+      {required this.month, required this.preview});
+
+  List<Map<String, Object?>> _rows(String key) =>
+      (preview[key] as List? ?? const [])
+          .whereType<Map>()
+          .map((row) => Map<String, Object?>.from(row))
+          .toList();
+
+  @override
+  Widget build(BuildContext context) {
+    final eligible = _rows('eligible');
+    final existing = _rows('existing');
+    final cancelled = _rows('cancelled');
+    final skipped = _rows('skipped');
+    final review = _rows('exceptionDetails');
+    final target = fmtMonth(DateTime.parse('$month-01'));
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: ConstrainedBox(
+        constraints: BoxConstraints(
+            maxWidth: 700, maxHeight: MediaQuery.sizeOf(context).height * .86),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Row(children: [
+              Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: kPinkBg,
+                  borderRadius: BorderRadius.circular(12),
+                ),
+                child: const Icon(Icons.event_repeat_outlined, color: kMaroon),
+              ),
+              const SizedBox(width: 12),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('Billing preview · $target',
+                        style: const TextStyle(
+                            fontSize: 19, fontWeight: FontWeight.w700)),
+                    const Text(
+                        'Each bill follows its tenant’s move-in anniversary.',
+                        style: TextStyle(color: Color(0xFF4B5563))),
+                  ],
+                ),
+              ),
+            ]),
+            const SizedBox(height: 12),
+            const _CycleRuleLine(
+              icon: Icons.verified_outlined,
+              text:
+                  'Existing bills and cancelled periods are preserved; this confirmation creates only the eligible selected-month periods.',
+            ),
+            const SizedBox(height: 12),
+            Expanded(
+              child: ListView(
+                children: [
+                  _PreviewSection(
+                    title: 'Eligible to create (${eligible.length})',
+                    icon: Icons.add_circle_outline,
+                    color: const Color(0xFF15803D),
+                    rows: eligible,
+                  ),
+                  _PreviewSection(
+                    title: 'Existing bills skipped (${existing.length})',
+                    icon: Icons.check_circle_outline,
+                    color: const Color(0xFF475569),
+                    rows: existing,
+                  ),
+                  _PreviewSection(
+                    title: 'Cancelled periods skipped (${cancelled.length})',
+                    icon: Icons.block_outlined,
+                    color: const Color(0xFF6B7280),
+                    rows: cancelled,
+                  ),
+                  _PreviewSection(
+                    title: 'Not eligible yet (${skipped.length})',
+                    icon: Icons.schedule_outlined,
+                    color: const Color(0xFFD97706),
+                    rows: skipped,
+                  ),
+                  _PreviewSection(
+                    title: 'Admin review required (${review.length})',
+                    icon: Icons.error_outline,
+                    color: const Color(0xFFB45309),
+                    rows: review,
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(height: 14),
+            Wrap(
+              alignment: WrapAlignment.end,
+              spacing: 10,
+              runSpacing: 8,
+              children: [
+                OutlinedButton(
+                  onPressed: () => Navigator.pop(context, false),
+                  child: const Text('Cancel'),
+                ),
+                FilledButton.icon(
+                  onPressed: eligible.isEmpty
+                      ? null
+                      : () => Navigator.pop(context, true),
+                  icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                  label: Text(eligible.isEmpty
+                      ? 'No bills to create'
+                      : 'Create ${eligible.length} bill${eligible.length == 1 ? '' : 's'}'),
+                ),
+              ],
+            ),
+          ]),
+        ),
+      ),
+    );
+  }
+}
+
+class _PreviewSection extends StatelessWidget {
+  final String title;
+  final IconData icon;
+  final Color color;
+  final List<Map<String, Object?>> rows;
+  const _PreviewSection({
+    required this.title,
+    required this.icon,
+    required this.color,
+    required this.rows,
+  });
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 12),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Row(children: [
+            Icon(icon, size: 18, color: color),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(title,
+                  style: TextStyle(fontWeight: FontWeight.w700, color: color)),
+            ),
+          ]),
+          if (rows.isEmpty)
+            const Padding(
+              padding: EdgeInsets.only(left: 26, top: 5),
+              child: Text('None',
+                  style: TextStyle(fontSize: 12, color: Colors.black45)),
+            )
+          else
+            for (final row in rows)
+              Padding(
+                padding: const EdgeInsets.only(left: 26, top: 6),
+                child: Text(
+                  '${row['tenantName'] ?? 'Tenant'}${row['periodStart'] == null ? '' : ' · ${row['periodStart']}'}'
+                  '${row['dueDate'] == null ? '' : ' · due ${row['dueDate']}'}'
+                  '${row['amount'] == null ? '' : ' · ${money(firestoreNumber(row['amount']))}'}'
+                  '${row['reason'] == null ? '' : ' · ${row['reason']}'}',
+                  style: const TextStyle(fontSize: 12, height: 1.35),
+                ),
+              ),
+        ]),
+      );
+}
+
+class _CycleRuleLine extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _CycleRuleLine({required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(top: 9),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Icon(icon, size: 18, color: kMaroon),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(text,
+                  style: const TextStyle(
+                      fontSize: 13, height: 1.35, color: Color(0xFF4B5563))),
+            ),
+          ],
+        ),
+      );
+}
+
+class _BillingCycleResultBanner extends StatelessWidget {
+  final ({
+    int created,
+    int skipped,
+    List<Map<String, String>> exceptions,
+    int cancelled,
+    String month,
+  }) result;
+  final VoidCallback onDismiss;
+  const _BillingCycleResultBanner(
+      {required this.result, required this.onDismiss});
+
+  @override
+  Widget build(BuildContext context) {
+    final createdLabel = result.created == 1 ? 'bill created' : 'bills created';
+    final skippedLabel =
+        result.skipped == 1 ? 'tenant skipped' : 'tenants skipped';
+    final reviewLabel = result.exceptions.length == 1
+        ? 'requires Admin review'
+        : 'require Admin review';
+    return Container(
+      padding: const EdgeInsets.all(16),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF0FDF4),
+        border: Border.all(color: const Color(0xFFBBF7D0)),
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          const Icon(Icons.check_circle_outline, color: Color(0xFF15803D)),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                    'Billing Cycle Check · ${fmtMonth(DateTime.parse('${result.month}-01'))}',
+                    style: const TextStyle(
+                        fontWeight: FontWeight.w700, color: Color(0xFF166534))),
+                const SizedBox(height: 4),
+                Text(
+                  '${result.created} $createdLabel · ${result.skipped} $skippedLabel · ${result.cancelled} cancelled period${result.cancelled == 1 ? '' : 's'} skipped · ${result.exceptions.length} $reviewLabel',
+                  style: const TextStyle(color: Color(0xFF166534)),
+                ),
+                const SizedBox(height: 3),
+                const Text(
+                  'Eligible individual billing periods were checked. Existing bills, cancellations, and payment history were preserved.',
+                  style: TextStyle(
+                      fontSize: 12, color: Color(0xFF4B5563), height: 1.35),
+                ),
+                for (final exception in result.exceptions.take(3))
+                  Padding(
+                    padding: const EdgeInsets.only(top: 4),
+                    child: Text(
+                      '${exception['tenantName'] ?? 'Tenant'}: ${exception['reason'] ?? 'Needs review.'}',
+                      style: const TextStyle(
+                          fontSize: 12, color: Color(0xFF4B5563)),
+                    ),
+                  ),
+                if (result.exceptions.length > 3)
+                  Text(
+                      '+ ${result.exceptions.length - 3} more tenants need review.',
+                      style: const TextStyle(
+                          fontSize: 12, color: Color(0xFF4B5563))),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Dismiss result',
+            onPressed: onDismiss,
+            visualDensity: VisualDensity.compact,
+            icon: const Icon(Icons.close, size: 19),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _BillingCycleErrorBanner extends StatelessWidget {
+  final String message;
+  final bool busy;
+  final VoidCallback onRetry, onDismiss;
+  const _BillingCycleErrorBanner({
+    required this.message,
+    required this.busy,
+    required this.onRetry,
+    required this.onDismiss,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: const Color(0xFFFFF7ED),
+          border: Border.all(color: const Color(0xFFFED7AA)),
+          borderRadius: BorderRadius.circular(14),
+        ),
+        child: Row(
+          children: [
+            const Icon(Icons.error_outline, color: Color(0xFFC2410C)),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(message,
+                  style: const TextStyle(color: Color(0xFF9A3412))),
+            ),
+            TextButton.icon(
+              onPressed: busy ? null : onRetry,
+              icon: const Icon(Icons.refresh, size: 17),
+              label: const Text('Retry'),
+            ),
+            IconButton(
+              tooltip: 'Dismiss error',
+              onPressed: onDismiss,
+              icon: const Icon(Icons.close, size: 18),
+            ),
+          ],
+        ),
+      );
+}
+
+class _BillingCoverageNote extends StatelessWidget {
+  final int missingCount, activeCount;
+  final String month;
+  const _BillingCoverageNote({
+    required this.missingCount,
+    required this.activeCount,
+    required this.month,
+  });
+
+  @override
+  Widget build(BuildContext context) => Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+        decoration: BoxDecoration(
+          color: const Color(0xFFF8FAFC),
+          border: Border.all(color: const Color(0xFFE2E8F0)),
+          borderRadius: BorderRadius.circular(12),
+        ),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            const Icon(Icons.info_outline, size: 18, color: Color(0xFF475569)),
+            const SizedBox(width: 9),
+            Expanded(
+              child: Text(
+                '$missingCount of $activeCount Active tenants have no bill in the selected $month view. Billing Cycle Check follows each tenant’s official move-in anniversary, requires an eligible active period and valid room/rate, and preserves existing bills.',
+                style: const TextStyle(
+                    color: Color(0xFF475569), fontSize: 12, height: 1.4),
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+String? _paymentRoomLabel(String? value) {
+  final room = value?.trim() ?? '';
+  if (room.isEmpty) return null;
+  final match = RegExp(r'^room\s*(.*)$', caseSensitive: false).firstMatch(room);
+  return match == null ? 'Room $room' : 'Room ${match.group(1)!.trim()}';
+}
 
 class _StatCard extends StatelessWidget {
   final String label, value;
@@ -830,7 +1733,7 @@ class _StatCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppCard(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(16),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -839,9 +1742,11 @@ class _StatCard extends StatelessWidget {
                   fontSize: 11, color: Colors.black45, letterSpacing: 0.5)),
           const SizedBox(height: 6),
           Text(value,
-              style:
-                  const TextStyle(fontSize: 25, fontWeight: FontWeight.w700)),
-          const SizedBox(height: 8),
+              style: const TextStyle(
+                  fontSize: 23,
+                  color: kMaroonDark,
+                  fontWeight: FontWeight.w700)),
+          const SizedBox(height: 7),
           child,
         ],
       ),
@@ -874,13 +1779,12 @@ class _ManualPaymentDialog extends StatefulWidget {
   final List<Bill> bills;
   final List<Room> rooms;
   final Bill? existing;
-  final String adminUid;
-  const _ManualPaymentDialog(
-      {required this.tenants,
-      required this.bills,
-      required this.rooms,
-      required this.existing,
-      required this.adminUid});
+  const _ManualPaymentDialog({
+    required this.tenants,
+    required this.bills,
+    required this.rooms,
+    required this.existing,
+  });
 
   @override
   State<_ManualPaymentDialog> createState() => _ManualPaymentDialogState();
@@ -889,7 +1793,6 @@ class _ManualPaymentDialog extends StatefulWidget {
 class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
   final _address = TextEditingController();
   final _amount = TextEditingController();
-  final _lateFee = TextEditingController();
   final _notes = TextEditingController();
 
   String? _tenantId;
@@ -902,6 +1805,7 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
   String? _receiptName;
   bool _busy = false;
   String? _error;
+  String? _transactionId;
 
   bool get _editing => widget.existing != null;
 
@@ -909,18 +1813,22 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
   void initState() {
     super.initState();
     final now = _day(DateTime.now());
+    _transactionId = FirebaseFirestore.instance
+        .collection('bills')
+        .doc('payment-request')
+        .collection('payments')
+        .doc()
+        .id;
     _payDate = now;
     _due = DateTime(now.year, now.month, 1);
     _amount.addListener(_refresh);
-    _lateFee.addListener(_refresh);
 
     final b = widget.existing;
     if (b != null) {
       _tenantId = b.tenantId;
       _billId = b.id;
       _due = _day(b.dueDate);
-      _amount.text = _amt(b.amount);
-      if (b.lateFee > 0) _lateFee.text = _amt(b.lateFee);
+      _amount.text = _amt(b.outstandingBalance);
       _method = b.paymentMethod == 'GCash' ? 'GCash' : 'Cash';
       if (b.paymentDate != null) _payDate = _day(b.paymentDate!);
       _notes.text = b.notes ?? '';
@@ -934,7 +1842,7 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
 
   @override
   void dispose() {
-    for (final c in [_address, _amount, _lateFee, _notes]) {
+    for (final c in [_address, _amount, _notes]) {
       c.dispose();
     }
     super.dispose();
@@ -959,7 +1867,7 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
         openBill(widget.bills.where((b) => b.tenantId == tenant.id).toList());
     _address.text = tenant.addressLine;
     if (open != null) {
-      _amount.text = _amt(open.amount);
+      _amount.text = _amt(open.outstandingBalance);
     } else {
       final room = widget.rooms.where((r) => r.id == tenant.roomId).toList();
       _amount.text = room.isEmpty ? '' : _amt(room.first.monthlyRate);
@@ -978,13 +1886,11 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
   }
 
   double get _amountValue =>
-      double.tryParse(_amount.text.replaceAll(',', '').trim()) ?? 0;
-  int get _daysPastDue => _diffDays(_payDate, _due);
-  bool get _isLate => _daysPastDue > 0;
-  double get _lateFeeValue => _isLate
-      ? (double.tryParse(_lateFee.text.replaceAll(',', '').trim()) ?? 0)
-      : 0;
-  double get _total => _amountValue + _lateFeeValue;
+      InputValidation.positiveMoneyAmount(
+        _amount.text.replaceAll(',', ''),
+      ) ??
+      0;
+  double get _total => _amountValue;
 
   Future<void> _pickDate(DateTime initial, ValueChanged<DateTime> set) async {
     final d = await showDatePicker(
@@ -1025,13 +1931,23 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
   Future<void> _save() async {
     final tenant = _tenant;
     if (tenant == null) return setState(() => _error = 'Select a tenant.');
-    if (_amountValue <= 0) {
+    final amount = InputValidation.positiveMoneyAmount(
+      _amount.text.replaceAll(',', ''),
+    );
+    if (amount == null) {
       return setState(() => _error = 'Enter the amount received.');
     }
-    if (_isLate &&
-        _lateFee.text.trim().isNotEmpty &&
-        double.tryParse(_lateFee.text.replaceAll(',', '').trim()) == null) {
-      return setState(() => _error = 'Enter a valid penalty amount.');
+    final existing = widget.existing;
+    final selectedBills =
+        widget.bills.where((bill) => bill.id == _billId).toList();
+    final selectedBill = selectedBills.isEmpty ? null : selectedBills.first;
+    if (selectedBill?.state == BillState.needsReview) {
+      return setState(() => _error =
+          'This bill has an unsupported status. Review it before recording a payment.');
+    }
+    if (existing != null && amount > existing.outstandingBalance) {
+      return setState(() => _error =
+          'Amount exceeds the remaining balance of ${money(existing.outstandingBalance)}.');
     }
     setState(() {
       _busy = true;
@@ -1046,22 +1962,20 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
       }
       await Db.recordManualPayment(
         tenant: tenant,
-        amount: _amountValue,
-        lateFee: _lateFeeValue,
+        amount: amount,
         dueDate: _due,
         paymentDate: _payDate,
         method: _method,
+        transactionId: _transactionId!,
         address: _address.text,
         notes: _notes.text,
         receiptUrl: url,
-        adminUid: widget.adminUid,
         billId: _billId,
       );
       if (mounted) Navigator.pop(context, true);
-    } on BillAlreadyPaidException {
+    } on FirebaseFunctionsException catch (e) {
       if (mounted) {
-        setState(() => _error =
-            'That month is already paid for this tenant. Change the due date, or edit the existing payment.');
+        setState(() => _error = manualPaymentErrorMessage(e.code, e.message));
       }
     } on FirebaseException catch (e) {
       if (mounted) {
@@ -1147,7 +2061,6 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
   }
 
   Widget _lateBox() {
-    final n = _daysPastDue;
     return Container(
       margin: const EdgeInsets.only(top: 16),
       padding: const EdgeInsets.all(14),
@@ -1164,21 +2077,13 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
             const SizedBox(width: 8),
             Expanded(
               child: Text(
-                  '$n day${n == 1 ? '' : 's'} past due. Add a penalty if it applies.',
+                  'The server applies a 7-day grace period, then ₱50 per completed penalty week. Payments reduce rent first, then late fees.',
                   style: const TextStyle(
                       color: Color(0xFFB45309),
                       fontSize: 13,
                       fontWeight: FontWeight.w500)),
             ),
           ]),
-          const SizedBox(height: 10),
-          LabeledField(
-              'Late fee / penalty (₱), optional',
-              TextField(
-                  controller: _lateFee,
-                  keyboardType:
-                      const TextInputType.numberWithOptions(decimal: true),
-                  decoration: fieldDecoration(hint: '0.00'))),
         ],
       ),
     );
@@ -1227,7 +2132,6 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
   @override
   Widget build(BuildContext context) {
     final tenant = _tenant;
-    final late = _isLate;
     final maxH = MediaQuery.of(context).size.height * 0.92;
 
     return Dialog(
@@ -1260,8 +2164,8 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
                                 color: Color(0xFFE11D48))),
                         const SizedBox(height: 6),
                         Text(
-                            _editing && widget.existing!.isPaid
-                                ? 'Edit Payment'
+                            _editing
+                                ? 'Record Additional Payment'
                                 : 'Record Manual Payment',
                             style: const TextStyle(
                                 fontSize: 22, fontWeight: FontWeight.w700)),
@@ -1381,7 +2285,7 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
                       ),
                       LabeledField('Method', _methodToggle()),
                     ),
-                    if (late) _lateBox(),
+                    _lateBox(),
                     _section('RECEIPT & NOTES'),
                     LabeledField('Receipt photo (optional)', _receiptBox()),
                     const SizedBox(height: 14),
@@ -1397,22 +2301,14 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
                     ),
                     const SizedBox(height: 14),
                     Row(children: [
-                      Icon(Icons.check,
-                          size: 16,
-                          color: late
-                              ? const Color(0xFFD97706)
-                              : const Color(0xFF059669)),
+                      const Icon(Icons.check,
+                          size: 16, color: Color(0xFF059669)),
                       const SizedBox(width: 6),
                       Expanded(
                         child: Text(
-                          late
-                              ? 'Will be recorded as a late payment and marked Paid.'
-                              : 'Will be recorded as paid on time and marked Paid.',
-                          style: TextStyle(
-                              fontSize: 12.5,
-                              color: late
-                                  ? const Color(0xFFD97706)
-                                  : const Color(0xFF059669)),
+                          'Partial or full payment. Overpayment is rejected; late fees are calculated by the server.',
+                          style: const TextStyle(
+                              fontSize: 12.5, color: Color(0xFF059669)),
                         ),
                       ),
                     ]),
@@ -1438,7 +2334,7 @@ class _ManualPaymentDialogState extends State<_ManualPaymentDialog> {
                       crossAxisAlignment: CrossAxisAlignment.start,
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        const Text('TOTAL TO COLLECT',
+                        const Text('AMOUNT RECEIVED',
                             style: TextStyle(
                                 fontSize: 11,
                                 color: Colors.black38,

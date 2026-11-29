@@ -5,7 +5,7 @@ import '../core/models.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
 
-/// Maroon banner at the top of every admin page (same as the Laravel version).
+/// Branded banner at the top of every admin page.
 class PageHero extends StatelessWidget {
   final String eyebrow, title, subtitle;
   final Widget? action;
@@ -20,62 +20,67 @@ class PageHero extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    return Container(
-      padding: const EdgeInsets.all(32),
-      margin: const EdgeInsets.only(bottom: 24),
-      decoration: BoxDecoration(
-        borderRadius: BorderRadius.circular(16),
-        gradient: const LinearGradient(
-            begin: Alignment.centerLeft,
-            end: Alignment.centerRight,
-            colors: [kMaroonDark, kMaroon]),
-      ),
-      child: LayoutBuilder(builder: (context, cons) {
-        final text = Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Row(mainAxisSize: MainAxisSize.min, children: [
-              if (eyebrowIcon != null) ...[
-                Icon(eyebrowIcon, size: 14, color: const Color(0xB3FFFFFF)),
-                const SizedBox(width: 6),
-              ],
-              Text(eyebrow.toUpperCase(),
-                  style: TextStyle(
-                      color:
-                          Color(eyebrowIcon != null ? 0xB3FFFFFF : 0x99FFFFFF),
-                      fontSize: eyebrowIcon != null ? 10 : 12,
-                      letterSpacing: 0.8)),
-            ]),
-            const SizedBox(height: 8),
-            Text(title,
-                style: const TextStyle(
-                    color: Colors.white,
-                    fontSize: 24,
-                    fontWeight: FontWeight.w600)),
-            const SizedBox(height: 4),
-            ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 420),
-              child: Text(subtitle,
-                  style: const TextStyle(
-                      color: Color(0xB3FFFFFF), fontSize: 14, height: 1.4)),
-            ),
-          ],
-        );
-        if (action == null) {
-          return SizedBox(width: double.infinity, child: text);
-        }
-        if (cons.maxWidth < 560) {
-          return Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [text, const SizedBox(height: 16), action!]);
-        }
-        return Row(children: [
-          Expanded(child: text),
-          const SizedBox(width: 16),
-          action!
-        ]);
-      }),
-    );
+    return LayoutBuilder(builder: (context, outerConstraints) {
+      final compact = outerConstraints.maxWidth < 600;
+      return Container(
+        padding: EdgeInsets.all(compact ? DmSpace.lg : DmSpace.xxl),
+        margin: EdgeInsets.only(bottom: compact ? DmSpace.lg : DmSpace.xl),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(DmRadius.card),
+          gradient: const LinearGradient(
+            colors: [kMaroonDark, kBrandRedLight],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
+        child: LayoutBuilder(builder: (context, cons) {
+          final text = Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Row(mainAxisSize: MainAxisSize.min, children: [
+                if (eyebrowIcon != null) ...[
+                  Icon(eyebrowIcon, size: 14, color: const Color(0xB3FFFFFF)),
+                  const SizedBox(width: 6),
+                ],
+                Text(eyebrow.toUpperCase(),
+                    style: TextStyle(
+                        color: Color(
+                            eyebrowIcon != null ? 0xB3FFFFFF : 0x99FFFFFF),
+                        fontSize: eyebrowIcon != null ? 10 : 12,
+                        letterSpacing: 0.8)),
+              ]),
+              const SizedBox(height: 8),
+              Text(title,
+                  style: Theme.of(context).textTheme.headlineSmall?.copyWith(
+                        color: Colors.white,
+                        fontSize: compact ? 22 : 26,
+                        fontWeight: FontWeight.w700,
+                      )),
+              const SizedBox(height: 4),
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 420),
+                child: Text(subtitle,
+                    style: const TextStyle(
+                        color: Color(0xB3FFFFFF), fontSize: 14, height: 1.4)),
+              ),
+            ],
+          );
+          if (action == null) {
+            return SizedBox(width: double.infinity, child: text);
+          }
+          if (cons.maxWidth < 560) {
+            return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [text, const SizedBox(height: 16), action!]);
+          }
+          return Row(children: [
+            Expanded(child: text),
+            const SizedBox(width: 16),
+            action!
+          ]);
+        }),
+      );
+    });
   }
 }
 
@@ -125,9 +130,8 @@ class HeroGradientButton extends StatelessWidget {
       color: Colors.transparent,
       child: Ink(
         decoration: BoxDecoration(
-          borderRadius: BorderRadius.circular(8),
-          gradient: const LinearGradient(
-              colors: [Color(0xFFE8557A), Color(0xFFC23A5F)]),
+          color: kMaroon,
+          borderRadius: BorderRadius.circular(DmRadius.control),
         ),
         child: InkWell(
           borderRadius: BorderRadius.circular(8),
@@ -174,30 +178,37 @@ class DataCard extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(color: const Color(0xFFE5E5E5)),
+        color: kSurface,
+        borderRadius: BorderRadius.circular(DmRadius.card),
+        border: Border.all(color: kBorder),
       ),
       child: ClipRRect(
-        borderRadius: BorderRadius.circular(16),
+        borderRadius: BorderRadius.circular(DmRadius.card),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.stretch,
           children: [
             if (toolbar != null)
               Container(
-                padding: const EdgeInsets.all(20),
+                padding: const EdgeInsets.all(DmSpace.lg),
                 decoration: const BoxDecoration(
-                    border:
-                        Border(bottom: BorderSide(color: Color(0xFFF1F1F1)))),
+                    border: Border(bottom: BorderSide(color: kBorder))),
                 child: toolbar,
               ),
             if (rows.isEmpty)
               Padding(
-                padding:
-                    const EdgeInsets.symmetric(vertical: 40, horizontal: 20),
-                child: Center(
-                    child: Text(empty,
-                        style: const TextStyle(color: Colors.black38))),
+                padding: const EdgeInsets.symmetric(
+                    vertical: DmSpace.xxl, horizontal: DmSpace.xl),
+                child: Column(
+                  children: [
+                    const Icon(Icons.inbox_outlined,
+                        size: 28, color: kTextSecondary),
+                    const SizedBox(height: DmSpace.sm),
+                    Text(empty,
+                        textAlign: TextAlign.center,
+                        style: const TextStyle(
+                            color: kTextSecondary, fontSize: 13)),
+                  ],
+                ),
               )
             else
               LayoutBuilder(
@@ -206,13 +217,13 @@ class DataCard extends StatelessWidget {
                   child: ConstrainedBox(
                     constraints: BoxConstraints(minWidth: cons.maxWidth),
                     child: DataTable(
-                      headingRowHeight: 44,
+                      headingRowHeight: 46,
                       headingRowColor:
-                          WidgetStateProperty.all(const Color(0xFFFAFAFA)),
-                      dataRowMinHeight: 60,
-                      dataRowMaxHeight: 76,
+                          WidgetStateProperty.all(const Color(0xFFF9FAFB)),
+                      dataRowMinHeight: 62,
+                      dataRowMaxHeight: 80,
                       horizontalMargin: 20,
-                      columnSpacing: 24,
+                      columnSpacing: 28,
                       dividerThickness: 1,
                       border: const TableBorder(
                           horizontalInside:
@@ -224,25 +235,32 @@ class DataCard extends StatelessWidget {
                               c.toUpperCase(),
                               style: const TextStyle(
                                   fontSize: 11,
-                                  color: Color(0xFF9CA3AF),
-                                  letterSpacing: 0.6,
-                                  fontWeight: FontWeight.w500),
+                                  color: kTextSecondary,
+                                  letterSpacing: 0.7,
+                                  fontWeight: FontWeight.w600),
                             ),
                           ),
                       ],
                       rows: rows,
+                      dataRowColor: WidgetStateProperty.resolveWith((states) {
+                        if (states.contains(WidgetState.hovered)) {
+                          return const Color(0xFFFCF7F9);
+                        }
+                        return null;
+                      }),
                     ),
                   ),
                 ),
               ),
             if (footer != null)
               Container(
-                padding: const EdgeInsets.all(16),
+                padding: const EdgeInsets.symmetric(
+                    horizontal: DmSpace.lg, vertical: DmSpace.md),
                 decoration: const BoxDecoration(
                     border: Border(top: BorderSide(color: Color(0xFFF1F1F1)))),
                 child: Text(footer!,
-                    style: const TextStyle(
-                        fontSize: 12, color: Color(0xFF9CA3AF))),
+                    style:
+                        const TextStyle(fontSize: 12, color: kTextSecondary)),
               ),
           ],
         ),
@@ -265,7 +283,7 @@ class SummaryCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return AppCard(
-      padding: const EdgeInsets.all(20),
+      padding: const EdgeInsets.all(DmSpace.lg),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
@@ -274,8 +292,10 @@ class SummaryCard extends StatelessWidget {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 Text(value,
-                    style: const TextStyle(
-                        fontSize: 24, fontWeight: FontWeight.w600)),
+                    style: Theme.of(context)
+                        .textTheme
+                        .headlineSmall
+                        ?.copyWith(fontSize: 24, fontWeight: FontWeight.w700)),
                 const SizedBox(height: 4),
                 Text(label.toUpperCase(),
                     style: const TextStyle(
@@ -330,17 +350,20 @@ class SearchBox extends StatelessWidget {
   final String hint;
   final ValueChanged<String> onChanged;
   final double maxWidth;
+  final TextEditingController? controller;
   const SearchBox(
       {super.key,
       required this.hint,
       required this.onChanged,
-      this.maxWidth = 360});
+      this.maxWidth = 360,
+      this.controller});
 
   @override
   Widget build(BuildContext context) {
     return ConstrainedBox(
       constraints: BoxConstraints(maxWidth: maxWidth, minWidth: 200),
       child: TextField(
+        controller: controller,
         onChanged: onChanged,
         style: const TextStyle(fontSize: 14),
         decoration: InputDecoration(
@@ -465,13 +488,25 @@ class CollectionsCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    double sum(BillState s) =>
-        bills.where((b) => b.state == s).fold(0.0, (t, b) => t + b.amount);
-    final target = bills.fold(0.0, (t, b) => t + b.amount);
-    final paid = sum(BillState.paid);
-    final awaiting = sum(BillState.awaiting);
-    final due = sum(BillState.due);
-    final overdue = sum(BillState.overdue);
+    final payableBills = bills.where((bill) => !bill.isCancelled).toList();
+    final target = payableBills.fold(0.0, (t, b) => t + b.amount + b.lateFee);
+    final paid = payableBills.fold(0.0, (t, b) => t + b.amountPaid);
+    double outstandingFor(bool Function(Bill) include) => payableBills
+        .where(include)
+        .fold(0.0, (total, bill) => total + bill.outstandingBalance);
+    final awaiting = outstandingFor((b) => b.state == BillState.awaiting);
+    final upcoming = outstandingFor((b) => b.state == BillState.upcoming);
+    final due = outstandingFor((b) =>
+        b.state == BillState.due ||
+        b.state == BillState.gracePeriod ||
+        b.state == BillState.partiallyPaid);
+    final overdue = outstandingFor((b) =>
+        b.state == BillState.overdue ||
+        b.state == BillState.overduePartiallyPaid);
+    final needsReviewBills =
+        payableBills.where((b) => b.state == BillState.needsReview).toList();
+    final needsReview = needsReviewBills.fold<double>(
+        0, (total, bill) => total + bill.outstandingBalance);
 
     int flex(double v) => target <= 0 ? 0 : (v / target * 1000).round();
     int pct(double v) => target <= 0 ? 0 : (v / target * 100).round();
@@ -505,68 +540,88 @@ class CollectionsCard extends StatelessWidget {
     // Honest status: only "settled" when everything is paid; red when something is overdue.
     final (String statusText, Color statusColor) = target <= 0
         ? ('No bills this month', Colors.black45)
-        : overdue > 0
-            ? ('${pct(overdue)}% overdue', const Color(0xFFE11D48))
-            : paid >= target
-                ? ('Settled', const Color(0xFF059669))
-                : (
-                    '${pct(paid)}% collected · On track',
-                    const Color(0xFF059669)
-                  );
+        : needsReviewBills.isNotEmpty
+            ? ('Billing records need review', const Color(0xFF4B5563))
+            : overdue > 0
+                ? ('${pct(overdue)}% overdue', const Color(0xFFE11D48))
+                : paid >= target
+                    ? ('Settled', const Color(0xFF059669))
+                    : (
+                        '${pct(paid)}% collected · On track',
+                        const Color(0xFF059669)
+                      );
 
     final legends = <Widget>[
       legend(const Color(0xFF10B981), 'Paid', paid),
       legend(const Color(0xFF38BDF8), 'Awaiting verification', awaiting),
+      legend(const Color(0xFF8B5CF6), 'Upcoming', upcoming),
       legend(const Color(0xFFFBBF24), 'Due', due),
       legend(const Color(0xFFF43F5E), 'Overdue', overdue),
+      legend(const Color(0xFF6B7280), 'Needs review', needsReview),
     ];
 
     return AppCard(
-      padding: const EdgeInsets.all(24),
+      padding: const EdgeInsets.all(DmSpace.lg),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
+          LayoutBuilder(builder: (context, constraints) {
+            final heading = Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text('PAYMENT OVERVIEW',
+                    style: Theme.of(context).textTheme.labelMedium?.copyWith(
+                          color: kTextSecondary,
+                          letterSpacing: 1,
+                        )),
+                const SizedBox(height: 4),
+                Text('Monthly rental collections',
+                    style: Theme.of(context).textTheme.titleLarge),
+                const SizedBox(height: 4),
+                const Text('Tracking for the current billing cycle',
+                    style: TextStyle(color: kTextSecondary, fontSize: 13)),
+              ],
+            );
+            final reportAction = onFullReport == null
+                ? null
+                : TextButton.icon(
+                    onPressed: onFullReport,
+                    icon: const Icon(Icons.arrow_forward, size: 15),
+                    label: const Text('Full report'),
+                  );
+            if (reportAction == null) return heading;
+            if (constraints.maxWidth < 560) {
+              return Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [heading, const SizedBox(height: 8), reportAction],
+              );
+            }
+            return Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [Expanded(child: heading), reportAction],
+            );
+          }),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 10,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: const [
-                    Text('PAYMENT OVERVIEW',
-                        style: TextStyle(
-                            fontSize: 10,
-                            color: Colors.black45,
-                            letterSpacing: 0.5)),
-                    SizedBox(height: 4),
-                    Text('Monthly Rental Collections',
-                        style: TextStyle(
-                            fontSize: 18, fontWeight: FontWeight.w700)),
-                    SizedBox(height: 4),
-                    Text('Tracking for current billing cycle',
-                        style: TextStyle(color: Colors.black54, fontSize: 13)),
-                  ],
+              Text('Total billable target: ${pesoShort(target)}',
+                  style: const TextStyle(color: kTextSecondary, fontSize: 13)),
+              Container(
+                padding: const EdgeInsets.symmetric(
+                    horizontal: DmSpace.sm, vertical: DmSpace.xs),
+                decoration: BoxDecoration(
+                  color: statusColor.withValues(alpha: .10),
+                  borderRadius: BorderRadius.circular(DmRadius.pill),
                 ),
+                child: Text(statusText,
+                    style: TextStyle(
+                        color: statusColor,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600)),
               ),
-              if (onFullReport != null)
-                TextButton(
-                  onPressed: onFullReport,
-                  child: const Text('Full Report →'),
-                ),
-            ],
-          ),
-          const SizedBox(height: 14),
-          Row(
-            children: [
-              Expanded(
-                  child: Text('Total Billable Target: ${pesoShort(target)}',
-                      style: const TextStyle(
-                          color: Colors.black54, fontSize: 13))),
-              Text(statusText,
-                  style: TextStyle(
-                      color: statusColor,
-                      fontSize: 13,
-                      fontWeight: FontWeight.w600)),
             ],
           ),
           const SizedBox(height: 8),
@@ -578,8 +633,10 @@ class CollectionsCard extends StatelessWidget {
               child: Row(children: [
                 seg(paid, const Color(0xFF10B981)),
                 seg(awaiting, const Color(0xFF38BDF8)),
+                seg(upcoming, const Color(0xFF8B5CF6)),
                 seg(due, const Color(0xFFFBBF24)),
                 seg(overdue, const Color(0xFFF43F5E)),
+                seg(needsReview, const Color(0xFF6B7280)),
               ]),
             ),
           ),
@@ -604,7 +661,7 @@ class CollectionsCard extends StatelessWidget {
 class ActionIcon extends StatelessWidget {
   final IconData icon;
   final String tooltip;
-  final VoidCallback onPressed;
+  final VoidCallback? onPressed;
   final Color? color;
   const ActionIcon(
       {super.key,

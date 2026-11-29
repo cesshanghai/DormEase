@@ -10,6 +10,7 @@ import '../core/theme.dart';
 import '../core/widgets.dart';
 import 'announcements_page.dart';
 import 'dashboard_page.dart';
+import 'guest_applications_page.dart';
 import 'maintenance_page.dart';
 import 'payments_page.dart';
 import 'rooms_page.dart';
@@ -25,18 +26,19 @@ class _NavItem {
 }
 
 const _sections = <String, List<_NavItem>>{
-  'OVERVIEW': [_NavItem('Dashboard', Icons.dashboard_outlined, 0)],
+  'OVERVIEW': [_NavItem('Dashboard', DormEaseIcons.dashboard, 0)],
   'DORM MANAGEMENT': [
-    _NavItem('Rooms', Icons.apartment_outlined, 1),
-    _NavItem('Tenants', Icons.people_outline, 2),
-    _NavItem('Staff', Icons.verified_user_outlined, 3),
+    _NavItem('Rooms', DormEaseIcons.rooms, 1),
+    _NavItem('Tenants', DormEaseIcons.tenants, 2),
+    _NavItem('Guest Applications', Icons.assignment_ind_outlined, 8),
+    _NavItem('Staff', DormEaseIcons.staff, 3),
   ],
   'OPERATIONS': [
-    _NavItem('Payments', Icons.account_balance_wallet_outlined, 4),
-    _NavItem('Maintenance', Icons.build_outlined, 5),
-    _NavItem('Announcements', Icons.campaign_outlined, 6),
+    _NavItem('Payments', DormEaseIcons.payments, 4),
+    _NavItem('Maintenance', DormEaseIcons.maintenance, 5),
+    _NavItem('Announcements', DormEaseIcons.announcements, 6),
   ],
-  'SYSTEM': [_NavItem('Settings', Icons.settings_outlined, 7)],
+  'SYSTEM': [_NavItem('Settings', DormEaseIcons.settings, 7)],
 };
 
 const _titles = [
@@ -47,7 +49,8 @@ const _titles = [
   'Payments',
   'Maintenance',
   'Announcements',
-  'Settings'
+  'Settings',
+  'Guest Applications',
 ];
 
 /// Breadcrumb text. The Laravel dashboard says "Overview", every other page uses its own name.
@@ -115,20 +118,34 @@ class _AdminShellState extends State<AdminShell> {
   List<_Notice> _notices() {
     final out = <_Notice>[];
     for (final b in _bills) {
-      if (b.isPaid) continue;
+      if (b.isSettled) continue;
       final room = b.roomNumber.isEmpty ? '—' : b.roomNumber;
       final name = b.tenantName.isEmpty ? 'a tenant' : b.tenantName;
       switch (b.state) {
+        case BillState.cancelled:
+          break;
+        case BillState.needsReview:
+          out.add(_Notice(
+              'payment-review-${b.id}',
+              _NoticeType.payment,
+              'Bill needs review: $name',
+              'The saved bill status is unsupported. Review the billing record before taking payment action. Room $room.',
+              4,
+              b.dueDate));
         case BillState.overdue:
+        case BillState.overduePartiallyPaid:
           out.add(_Notice(
               'payment-overdue-${b.id}',
               _NoticeType.overdue,
               'Overdue rent: $name',
-              '${money(b.amount)} · Room $room · due ${DateFormat('MMM dd, yyyy').format(b.dueDate)}',
+              '${money(b.outstandingBalance)} outstanding · Room $room · due ${DateFormat('MMM dd, yyyy').format(b.dueDate)}',
               4,
               b.dueDate));
         case BillState.awaiting:
+        case BillState.upcoming:
         case BillState.due:
+        case BillState.gracePeriod:
+        case BillState.partiallyPaid:
           out.add(_Notice(
               'payment-pending-${b.id}',
               _NoticeType.payment,
@@ -136,7 +153,7 @@ class _AdminShellState extends State<AdminShell> {
                       ? 'Payment proof from '
                       : 'Pending payment from ') +
                   name,
-              '${money(b.amount)} · Room $room · awaiting verification',
+              '${money(b.outstandingBalance)} outstanding · Room $room · ${b.state.label}',
               4,
               b.proofSubmittedAt ?? b.dueDate));
         case BillState.paid:
@@ -162,20 +179,22 @@ class _AdminShellState extends State<AdminShell> {
   Widget _bell() {
     final items = _notices();
     final unread = items.where((n) => !_read.contains(n.id)).length;
+    final menuWidth =
+        (MediaQuery.sizeOf(context).width - 24).clamp(180.0, 380.0).toDouble();
 
     (IconData, Color, Color) style(_NoticeType t) => switch (t) {
           _NoticeType.payment => (
-              Icons.account_balance_wallet_outlined,
+              DormEaseIcons.payments,
               const Color(0xFFD97706),
               const Color(0xFFFFFBEB)
             ),
           _NoticeType.overdue => (
-              Icons.warning_amber_rounded,
+              DormEaseIcons.warning,
               const Color(0xFFE11D48),
               const Color(0xFFFFF1F2)
             ),
           _NoticeType.maintenance => (
-              Icons.build_outlined,
+              DormEaseIcons.maintenance,
               const Color(0xFF0284C7),
               const Color(0xFFF0F9FF)
             ),
@@ -189,7 +208,7 @@ class _AdminShellState extends State<AdminShell> {
       color: Colors.white,
       surfaceTintColor: Colors.transparent,
       elevation: 8,
-      constraints: const BoxConstraints(minWidth: 380, maxWidth: 380),
+      constraints: BoxConstraints(minWidth: menuWidth, maxWidth: menuWidth),
       shape: RoundedRectangleBorder(
           borderRadius: BorderRadius.circular(12),
           side: const BorderSide(color: Color(0xFFE5E5E5))),
@@ -321,7 +340,7 @@ class _AdminShellState extends State<AdminShell> {
           clipBehavior: Clip.none,
           alignment: Alignment.center,
           children: [
-            const Icon(Icons.notifications_none,
+            const Icon(DormEaseIcons.notifications,
                 size: 20, color: Color(0xFF737373)),
             if (unread > 0)
               Positioned(
@@ -400,7 +419,7 @@ class _AdminShellState extends State<AdminShell> {
           value: 'settings',
           height: 42,
           child: Row(children: [
-            Icon(Icons.person_outline, size: 16, color: Color(0xFF9CA3AF)),
+            Icon(DormEaseIcons.profile, size: 16, color: Color(0xFF9CA3AF)),
             SizedBox(width: 10),
             Text('Profile & settings', style: TextStyle(fontSize: 14))
           ]),
@@ -446,7 +465,8 @@ class _AdminShellState extends State<AdminShell> {
         4 => PaymentsPage(admin: widget.user),
         5 => MaintenancePage(admin: widget.user),
         6 => const AnnouncementsPage(),
-        _ => SettingsPage(user: widget.user),
+        7 => SettingsPage(user: widget.user),
+        _ => const GuestApplicationsPage(),
       };
 
   Future<void> _signOut() async {
@@ -464,10 +484,9 @@ class _AdminShellState extends State<AdminShell> {
       width: 256,
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          begin: Alignment.topCenter,
-          end: Alignment.bottomCenter,
-          colors: [Color(0xFF4A1226), Color(0xFF6F1F3A), Color(0xFF862846)],
-          stops: [0, 0.6, 1],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+          colors: [kMaroonDark, kMaroon],
         ),
       ),
       child: SafeArea(
@@ -484,8 +503,8 @@ class _AdminShellState extends State<AdminShell> {
                     decoration: BoxDecoration(
                         color: const Color(0x26FFFFFF),
                         borderRadius: BorderRadius.circular(8)),
-                    child: const Icon(Icons.assignment_outlined,
-                        size: 16, color: Colors.white),
+                    alignment: Alignment.center,
+                    child: const DormEaseMark(color: Colors.white, size: 21),
                   ),
                   const SizedBox(width: 8),
                   const Text('DormEase',
@@ -496,14 +515,19 @@ class _AdminShellState extends State<AdminShell> {
                 ],
               ),
               const SizedBox(height: 4),
-              const Text('A simpler way to run a dormitory',
-                  style: TextStyle(color: Color(0x80FFFFFF), fontSize: 12)),
-              const SizedBox(height: 24),
+              const Text('ADMINISTRATION',
+                  style: TextStyle(
+                      color: Color(0x99FFFFFF),
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      letterSpacing: 1.1)),
+              const SizedBox(height: 20),
               Container(
                 padding: const EdgeInsets.all(12),
                 decoration: BoxDecoration(
                     color: const Color(0x1AFFFFFF),
-                    borderRadius: BorderRadius.circular(12)),
+                    borderRadius: BorderRadius.circular(DmRadius.card),
+                    border: Border.all(color: const Color(0x24FFFFFF))),
                 child: Row(
                   children: [
                     Container(
@@ -561,38 +585,40 @@ class _AdminShellState extends State<AdminShell> {
                       ),
                       for (final item in entry.value)
                         Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
+                          padding: const EdgeInsets.only(bottom: 3),
                           child: Material(
                             color: _index == item.index
-                                ? Colors.white
+                                ? kBrandTint
                                 : Colors.transparent,
-                            borderRadius: BorderRadius.circular(8),
+                            borderRadius:
+                                BorderRadius.circular(DmRadius.control),
                             child: InkWell(
-                              borderRadius: BorderRadius.circular(8),
-                              hoverColor: const Color(0x1AFFFFFF),
+                              borderRadius:
+                                  BorderRadius.circular(DmRadius.control),
+                              hoverColor: const Color(0x14FFFFFF),
                               onTap: () {
                                 _go(item.index);
                                 if (inDrawer) Navigator.pop(context);
                               },
                               child: Padding(
                                 padding: const EdgeInsets.symmetric(
-                                    horizontal: 12, vertical: 10),
+                                    horizontal: 12, vertical: 11),
                                 child: Row(
                                   children: [
                                     Icon(item.icon,
-                                        size: 16,
+                                        size: 18,
                                         color: _index == item.index
-                                            ? const Color(0xFF7A2440)
+                                            ? kMaroonDark
                                             : const Color(0xCCFFFFFF)),
                                     const SizedBox(width: 10),
                                     Text(item.label,
                                         style: TextStyle(
                                           color: _index == item.index
-                                              ? const Color(0xFF7A2440)
+                                              ? kMaroonDark
                                               : const Color(0xCCFFFFFF),
                                           fontSize: 14,
                                           fontWeight: _index == item.index
-                                              ? FontWeight.w500
+                                              ? FontWeight.w600
                                               : FontWeight.w400,
                                         )),
                                   ],
@@ -664,7 +690,7 @@ class _AdminShellState extends State<AdminShell> {
                   children: [
                     Container(
                       height: 64,
-                      padding: const EdgeInsets.symmetric(horizontal: 32),
+                      padding: const EdgeInsets.symmetric(horizontal: 28),
                       decoration: const BoxDecoration(
                           color: Colors.white,
                           border: Border(
