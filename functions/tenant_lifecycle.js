@@ -65,12 +65,30 @@ function resolveLegacyTenantStatusRepair(currentStatus, targetStatus) {
   return targetStatus;
 }
 
+function resolveConvertedTenantActivation({ moveInDate, scheduledMoveInDate, now = new Date() }) {
+  const effectiveSchedule = hasOfficialMoveInDate(scheduledMoveInDate)
+    ? scheduledMoveInDate
+    : moveInDate;
+  if (!hasOfficialMoveInDate(effectiveSchedule)) {
+    throw new Error('A valid scheduled move-in date is required for guest conversion.');
+  }
+  const due = isMoveInDateDue(effectiveSchedule, now) ||
+    (hasOfficialMoveInDate(moveInDate) && isMoveInDateDue(moveInDate, now));
+  return {
+    status: due ? 'active' : 'pending',
+    tenantAccessDisabled: !due,
+    scheduledMoveInDate: effectiveSchedule,
+    moveInDate: due && hasOfficialMoveInDate(moveInDate) ? moveInDate : effectiveSchedule,
+  };
+}
+
 module.exports = {
   resolveTenantLifecycleTransition,
   hasOfficialMoveInDate,
   moveInDateInManila,
   isMoveInDateDue,
   manilaDateStart,
+  resolveConvertedTenantActivation,
   shouldReleaseTenantReservations,
   hasConflictingBedAssignment,
   reservationBelongsToTenant,

@@ -15,6 +15,7 @@ const {
   isMoveInDateDue,
   moveInDateInManila,
   manilaDateStart,
+  resolveConvertedTenantActivation,
 } = require('./tenant_lifecycle');
 const {
   bedLabels,
@@ -4601,6 +4602,9 @@ exports.createGuestApplicationConfirmationLink = onCall({
     throw new HttpsError('invalid-argument', 'Application link request is invalid.');
   }
   const applicationId = text(request.data?.applicationId, 'Application', 150, true);
+  if (!/^[A-Za-z0-9_-]+$/.test(applicationId)) {
+    throw new HttpsError('invalid-argument', 'Application identifier is invalid.');
+  }
   const token = createConfirmationToken();
   const tokenHash = hashConfirmationToken(token);
   let tokenCiphertext = null;
@@ -4624,6 +4628,11 @@ exports.createGuestApplicationConfirmationLink = onCall({
     const deadline = application.confirmationDeadlineAt?.toMillis?.();
     if (!Number.isSafeInteger(deadline) || isConfirmationDeadlineExpired(deadline)) {
       throw new HttpsError('failed-precondition', 'The applicant confirmation deadline has expired.');
+    }
+    if (typeof application.assignedBedspaceId !== 'string' ||
+        !application.assignedBedspaceId.trim() ||
+        application.assignedBedspaceId.includes('/')) {
+      throw new HttpsError('failed-precondition', 'The assigned bedspace is missing; Admin review is required.');
     }
     const bedspaceRef = db.doc(`bedspaces/${application.assignedBedspaceId}`);
     const bedspaceSnap = await tx.get(bedspaceRef);
@@ -4668,6 +4677,11 @@ exports.getGuestApplicationConfirmation = onCall(async (request) => {
   const application = applicationSnap.data();
   validateApplicantConfirmationToken(application, token);
   if (['approved_awaiting_confirmation', 'confirmed_awaiting_move_in'].includes(application.status)) {
+    if (typeof application.assignedBedspaceId !== 'string' ||
+        !application.assignedBedspaceId.trim() ||
+        application.assignedBedspaceId.includes('/')) {
+      throw new HttpsError('failed-precondition', 'The assigned bedspace is missing; Admin review is required.');
+    }
     const bedspaceRef = db.doc(`bedspaces/${application.assignedBedspaceId}`);
     const bedspaceSnap = await bedspaceRef.get();
     const expectedStatus = application.status === 'approved_awaiting_confirmation'
@@ -5047,12 +5061,17 @@ exports.convertGuestApplication = onCall(async (request) => {
       if (taken) throw new HttpsError('already-exists', 'That bed was assigned to another tenant.');
 
       const serverTimestamp = FieldValue.serverTimestamp();
+      const conversionActivation = resolveConvertedTenantActivation({
+        moveInDate,
+        scheduledMoveInDate,
+      });
       tx.create(db.doc(`users/${authUid}`), {
         username: email,
         fullName: app.fullName,
         role: 'tenant',
         contactNumber: app.contactNumber || '',
         mustChangePassword: false,
+        tenantAccessDisabled: conversionActivation.tenantAccessDisabled,
         onboardingStatus,
         createdAt: serverTimestamp,
       });
@@ -5064,9 +5083,16 @@ exports.convertGuestApplication = onCall(async (request) => {
         roomId,
         roomNumber: roomNow.data().roomNumber || '',
         bedNumber,
-        moveInDate,
-        scheduledMoveInDate: Timestamp.fromDate(scheduledMoveInDate),
-        status: 'active',
+        moveInDate: Timestamp.fromDate(conversionActivation.moveInDate),
+        scheduledMoveInDate: Timestamp.fromDate(conversionActivation.scheduledMoveInDate),
+        status: conversionActivation.status,
+        ...(conversionActivation.status === 'active'
+          ? {
+              activatedAt: serverTimestamp,
+              activatedBy: request.auth.uid,
+              activationSource: 'guest_conversion',
+            }
+          : {}),
         province: app.province || '',
         city: app.city || '',
         barangay: app.barangay || '',
@@ -5106,18 +5132,22 @@ exports.convertGuestApplication = onCall(async (request) => {
         updatedAt: serverTimestamp,
         provisioningAuthUid: FieldValue.delete(),
       });
-      return { alreadyConverted: false };
+      return {
+        alreadyConverted: false,
+        status: conversionActivation.status,
+      };
     });
     committed = true;
     if (!conversion.alreadyConverted) await logActivity(db, request, {
       type: 'guest_converted', title: 'Guest application converted',
-      description: `Applicant was provisioned as a tenant in Room ${room.roomNumber}, Bed ${bedNumber}.`,
+      description: `Applicant was provisioned as a ${conversion.status === 'pending' ? 'pending' : 'active'} tenant in Room ${room.roomNumber}, Bed ${bedNumber}.`,
       subjectType: 'tenant', subjectId: authUid,
     });
     return {
       tenantId: authUid,
       email,
       alreadyConverted: conversion.alreadyConverted,
+      status: conversion.status || 'active',
     };
   } catch (error) {
     console.error('Guest Application conversion failed.', {

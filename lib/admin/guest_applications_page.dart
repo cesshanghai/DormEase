@@ -43,7 +43,12 @@ String _guestActionError(
     'deadline-exceeded' =>
       'The service is temporarily unavailable. Check your connection and retry.',
     // Do not surface opaque platform strings such as "internal [0]".
-    'internal' || 'unknown' => fallback,
+    'internal' || 'unknown' =>
+      (error.message != null &&
+              error.message!.trim().isNotEmpty &&
+              !error.message!.toLowerCase().contains('internal'))
+          ? error.message!
+          : fallback,
     _ => error.message ?? fallback,
   };
 }
@@ -763,7 +768,12 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
 
   Future<void> _confirmMoveIn(BuildContext context) async {
     final result = await showDialog<
-        ({String tenantId, String email, bool alreadyConverted})>(
+        ({
+          String tenantId,
+          String email,
+          bool alreadyConverted,
+          String status,
+        })>(
       context: context,
       barrierDismissible: false,
       builder: (_) => _MoveInDialog(
@@ -782,16 +792,19 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
       final status =
           await TenantOnboardingService.initiateEmail(result.tenantId);
       if (context.mounted) {
+        final lifecycleNote = result.status == 'pending'
+            ? 'Tenant account provisioned as Pending until their scheduled move-in date (early activation is available in Tenants).'
+            : 'Move-in confirmed and tenant account provisioned.';
         toast(
             context,
             status == 'complete'
-                ? 'Move-in confirmed and tenant account provisioned. Onboarding is already complete.'
-                : 'Move-in confirmed and tenant account provisioned. Password setup email request submitted; delivery is not confirmed.');
+                ? '$lifecycleNote Onboarding is already complete.'
+                : '$lifecycleNote Password setup email request submitted; delivery is not confirmed.');
       }
     } catch (_) {
       if (context.mounted) {
         toast(context,
-            'Move-in was confirmed and the tenant account was provisioned, but the password setup email request failed. Retry it from this application.');
+            'Tenant account was provisioned, but the password setup email request failed. Retry it from this application.');
       }
     }
   }

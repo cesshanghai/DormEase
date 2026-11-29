@@ -10,6 +10,7 @@ const {
   moveInDateInManila,
   isMoveInDateDue,
   manilaDateStart,
+  resolveConvertedTenantActivation,
 } = require('./tenant_lifecycle');
 
 test('active tenant may become temporarily away', () => {
@@ -88,4 +89,41 @@ test('legacy status repair requires an unknown current value and explicit safe t
   assert.equal(resolveLegacyTenantStatusRepair(null, 'pending'), 'pending');
   assert.throws(() => resolveLegacyTenantStatusRepair('active', 'pending'));
   assert.throws(() => resolveLegacyTenantStatusRepair('legacy', 'moved_out'));
+});
+
+test('guest conversion with future move-in date creates pending tenant and preserves schedule', () => {
+  const now = new Date('2026-11-29T10:00:00+08:00');
+  const futureSchedule = manilaDateStart('2026-12-03');
+  const futureMoveIn = manilaDateStart('2026-12-03');
+  const result = resolveConvertedTenantActivation({
+    moveInDate: futureMoveIn,
+    scheduledMoveInDate: futureSchedule,
+    now,
+  });
+  assert.equal(result.status, 'pending');
+  assert.equal(result.tenantAccessDisabled, true);
+  assert.equal(result.scheduledMoveInDate.getTime(), futureSchedule.getTime());
+});
+
+test('guest conversion activates immediately when scheduled or actual move-in date is due', () => {
+  const now = new Date('2026-11-29T10:00:00+08:00');
+  const todaySchedule = manilaDateStart('2026-11-29');
+  const resultToday = resolveConvertedTenantActivation({
+    moveInDate: todaySchedule,
+    scheduledMoveInDate: todaySchedule,
+    now,
+  });
+  assert.equal(resultToday.status, 'active');
+  assert.equal(resultToday.tenantAccessDisabled, false);
+
+  const futureSchedule = manilaDateStart('2026-12-03');
+  const earlyActualMoveIn = manilaDateStart('2026-11-29');
+  const resultEarlyActual = resolveConvertedTenantActivation({
+    moveInDate: earlyActualMoveIn,
+    scheduledMoveInDate: futureSchedule,
+    now,
+  });
+  assert.equal(resultEarlyActual.status, 'active');
+  assert.equal(resultEarlyActual.tenantAccessDisabled, false);
+  assert.equal(resultEarlyActual.scheduledMoveInDate.getTime(), futureSchedule.getTime());
 });

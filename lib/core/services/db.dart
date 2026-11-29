@@ -232,7 +232,13 @@ class Db {
 
   /// Server-side role check, bed revalidation, Auth provisioning, and
   /// application conversion are one idempotent admin workflow.
-  static Future<({String tenantId, String email, bool alreadyConverted})>
+  static Future<
+      ({
+        String tenantId,
+        String email,
+        bool alreadyConverted,
+        String status,
+      })>
       convertGuestApplication({
     required String applicationId,
     required String roomId,
@@ -253,6 +259,7 @@ class Db {
       tenantId: result.data['tenantId'] as String,
       email: result.data['email'] as String? ?? email.trim().toLowerCase(),
       alreadyConverted: result.data['alreadyConverted'] == true,
+      status: result.data['status'] as String? ?? 'active',
     );
   }
 
