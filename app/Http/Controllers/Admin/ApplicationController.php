@@ -10,9 +10,11 @@ use App\Models\User;
 use App\Notifications\TenantApplicationReviewed;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Notification;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
 use Inertia\Response;
@@ -87,6 +89,7 @@ class ApplicationController extends Controller
                 'rejected' => TenantApplication::where('status', 'rejected')->count(),
             ],
             'status' => $request->session()->get('status'),
+            'contractId' => $request->session()->get('contract_id'),
             'credentials' => $request->session()->get('temp_credentials'),
         ]);
     }
@@ -104,11 +107,109 @@ class ApplicationController extends Controller
             'move_in_date' => ['nullable', 'date'],
         ]);
 
+        [$credentials, $emailed] = $this->runApproval($application, $data, $request->user()->getKey());
+        $application->refresh();
+
+        return back()
+            ->with('status', $this->approvalMessage($application, $emailed))
+            ->with('contract_id', $application->application_id)
+            // The login details only pop up when no email went out (otherwise it would be confusing).
+            ->with('temp_credentials', $emailed ? null : $credentials);
+    }
+
+    /**
+     * Walk-in applicant: the admin fills in the same Tenant Information Sheet at the front desk.
+     * With "approve right away" they become a tenant immediately and the contract can be printed.
+     */
+    public function storeWalkIn(Request $request): RedirectResponse
+    {
+        $data = $request->validate([
+            'last_name' => ['required', 'string', 'max:100'],
+            'first_name' => ['required', 'string', 'max:100'],
+            'middle_name' => ['nullable', 'string', 'max:100'],
+            'gender' => ['required', Rule::in(['Male', 'Female'])],
+            'birth_date' => ['required', 'date', 'before:today', 'after:1920-01-01'],
+            'mobile_number' => ['required', 'string', 'max:20', 'regex:/^[0-9+\s-]+$/'],
+            'email' => ['nullable', 'email', 'max:255'],
+            'address' => ['required', 'string', 'max:255'],
+            'father_name' => ['nullable', 'string', 'max:150', 'required_without:mother_maiden_name'],
+            'father_contact' => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\s-]+$/', 'required_with:father_name'],
+            'mother_maiden_name' => ['nullable', 'string', 'max:150', 'required_without:father_name'],
+            'mother_contact' => ['nullable', 'string', 'max:20', 'regex:/^[0-9+\s-]+$/', 'required_with:mother_maiden_name'],
+            'medical_conditions' => ['nullable', 'string', 'max:1000'],
+            'course' => ['nullable', 'string', 'max:150'],
+            'school' => ['nullable', 'string', 'max:150'],
+            'room_id' => ['required', 'exists:rooms,room_id'],
+            'bed_number' => ['nullable', 'string', 'max:50'],
+            'deposit' => ['nullable', 'numeric', 'min:0', 'max:99999999'],
+            'move_in_date' => ['nullable', 'date'],
+            'approve_now' => ['nullable', 'boolean'],
+        ], [
+            'father_name.required_without' => 'Enter the father or the mother (at least one parent/guardian).',
+            'mother_maiden_name.required_without' => 'Enter the mother or the father (at least one parent/guardian).',
+            'address.required' => 'Please complete the address (province, city and barangay).',
+        ]);
+
+        $last10 = fn (?string $n) => substr(preg_replace('/\D/', '', (string) $n), -10);
+
+        $registered = User::whereNotNull('contact_number')->pluck('contact_number')
+            ->contains(fn ($n) => $last10($n) === $last10($data['mobile_number']));
+
+        if ($registered || (! empty($data['email']) && User::where('email', $data['email'])->exists())) {
+            throw ValidationException::withMessages([
+                'mobile_number' => 'This mobile number or email is already registered.',
+            ]);
+        }
+
+        $waiting = TenantApplication::where('status', 'pending')->pluck('mobile_number')
+            ->contains(fn ($n) => $last10($n) === $last10($data['mobile_number']));
+
+        if ($waiting) {
+            throw ValidationException::withMessages([
+                'mobile_number' => 'There is already a pending application with this mobile number.',
+            ]);
+        }
+
+        $this->ensureRoomHasFreeBed((int) $data['room_id']);
+
+        $application = TenantApplication::create(
+            Arr::except($data, ['bed_number', 'move_in_date', 'approve_now']) + [
+                'reference' => TenantApplication::newReference(),
+                'status' => 'pending',
+            ]
+        );
+
+        if (empty($data['approve_now'])) {
+            return back()->with('status', "Walk-in application saved as pending (Ref {$application->reference}).");
+        }
+
+        [$credentials, $emailed] = $this->runApproval($application, [
+            'room_id' => $data['room_id'],
+            'bed_number' => $data['bed_number'] ?? null,
+            'deposit' => $data['deposit'] ?? null,
+            'move_in_date' => $data['move_in_date'] ?? null,
+        ], $request->user()->getKey());
+
+        $application->refresh();
+
+        return back()
+            ->with('status', $this->approvalMessage($application, $emailed))
+            ->with('contract_id', $application->application_id)
+            ->with('temp_credentials', $emailed ? null : $credentials);
+    }
+
+    /**
+     * Turns a pending application into a tenant (user account + tenant profile) with a temporary
+     * password, then emails the login details when the applicant gave an email.
+     * Returns [credentials, emailed].
+     */
+    private function runApproval(TenantApplication $application, array $data, $reviewerId): array
+    {
         // A temporary password is created and emailed to the applicant with their username.
         $tempPassword = Str::password(10, symbols: false);
         $credentials = null;
 
-        DB::transaction(function () use ($application, $data, $request, $tempPassword, &$credentials) {
+        DB::transaction(function () use ($application, $data, $reviewerId, $tempPassword, &$credentials) {
             $app = TenantApplication::whereKey($application->getKey())->lockForUpdate()->firstOrFail();
 
             if ($app->status !== 'pending') {
@@ -158,7 +259,7 @@ class ApplicationController extends Controller
                 'room_id' => $data['room_id'],
                 'deposit' => $data['deposit'] ?? null,
                 'tenant_id' => $tenant->tenant_id,
-                'reviewed_by' => $request->user()->getKey(),
+                'reviewed_by' => $reviewerId,
                 'reviewed_at' => now(),
                 'admin_remarks' => null,
             ]);
@@ -177,13 +278,20 @@ class ApplicationController extends Controller
         $application->refresh();
         $emailed = $this->notifyApplicant($application, $credentials['username'], $credentials['password']);
 
-        return back()
-            ->with('status', "{$application->full_name} was approved and added as a tenant. "
-                . ($emailed
-                    ? "Their username and temporary password were emailed to {$application->email}."
-                    : 'The email could not be sent, so please give them the login details below.'))
-            // The login details only pop up when the email did not go out (otherwise it would be confusing).
-            ->with('temp_credentials', $emailed ? null : $credentials);
+        return [$credentials, $emailed];
+    }
+
+    private function approvalMessage(TenantApplication $application, bool $emailed): string
+    {
+        $base = "{$application->full_name} was approved and added as a tenant. ";
+
+        if ($emailed) {
+            return $base . "Their username and temporary password were emailed to {$application->email}.";
+        }
+
+        return $base . ($application->email
+            ? 'The email could not be sent, so please give them the login details below.'
+            : 'No email was given, so please give them the login details below.');
     }
 
     public function reject(Request $request, TenantApplication $application): RedirectResponse

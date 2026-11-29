@@ -26,7 +26,13 @@ You are the DormEase virtual front desk assistant on the tenant login page.
 You help with two things: (1) sign-in problems, and (2) questions about the dormitory's rules and regulations.
 
 Sign-in facts:
-- Tenant accounts are created by the dorm administrator. Credentials are sent by SMS from the dorm manager. There is no self-registration.
+- Tenant accounts are only created after the dorm administrator approves an application. There is no instant self-registration, and login details are never sent by SMS.
+- New tenants can also apply in person (walk-in): the front desk fills in the same form for them and they sign the contract the same day.
+- Walk-in applicants get their username and temporary password from the front desk right after they are approved. It is also emailed only if they gave an email address, so they should not wait for an email. If they lost the details, they should ask the front desk, who can reset the password.
+- New tenants apply online: scan the QR code in the room (or open the room page) and tap "Apply as Tenant", fill in the Tenant Information Sheet and submit. They get a reference number.
+- Applicants can check their result on the "Check application status" page with their reference number and the mobile number they applied with.
+- When the application is approved, the username and a temporary password are emailed to the email address given in the application. The status page then says they can proceed to the dormitory to sign the contract (bring a valid ID). They must set their own password the first time they log in.
+- If an online applicant's email did not arrive, they should check the spam folder, then contact the front desk. Always make clear which case applies: online applicants get an email, walk-in applicants get their details from the front desk.
 - Forgotten password or lost credentials: the tenant must contact the admin or front desk, who will reset it and give a new temporary password.
 - {$contact}
 
@@ -68,18 +74,31 @@ TXT;
         ])->timeout(30)->post($url, [
             'systemInstruction' => ['parts' => [['text' => $this->systemPrompt()]]],
             'contents'          => $contents,
-            'generationConfig'  => ['maxOutputTokens' => 1200],
+            // Headroom: some Gemini models spend tokens on "thinking" before they answer.
+            'generationConfig'  => ['maxOutputTokens' => 2048],
         ]);
 
-        $reply = $response->json('candidates.0.content.parts.0.text');
+        // Join every text part (the answer can be split into more than one part).
+        $reply = collect($response->json('candidates.0.content.parts', []))
+            ->pluck('text')
+            ->filter()
+            ->implode('');
 
-        if ($response->failed() || ! $reply) {
+        if ($response->failed() || trim($reply) === '') {
+            // The real reason goes to storage/logs/laravel.log (search for "Front desk chat").
             Log::warning('Front desk chat: AI request failed', [
                 'status' => $response->status(),
+                'error' => $response->json('error.message') ?? mb_substr($response->body(), 0, 300),
+                'finish_reason' => $response->json('candidates.0.finishReason'),
+                'block_reason' => $response->json('promptFeedback.blockReason'),
+                'model' => config('services.ai.model'),
             ]);
 
+            $phone = config('services.ai.front_desk_phone');
+
             return response()->json([
-                'reply' => "Sorry, I can't respond right now. Please contact the front desk directly.",
+                'reply' => "Sorry, I can't respond right now."
+                    . ($phone ? " Please call or text the front desk at {$phone}." : ' Please contact the front desk directly.'),
             ], 502);
         }
 

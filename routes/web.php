@@ -107,6 +107,9 @@ Route::middleware(['auth', 'role:admin'])
         Route::get('applications', [AdminApplicationController::class, 'index'])
             ->name('applications');
 
+        Route::post('applications/walk-in', [AdminApplicationController::class, 'storeWalkIn'])
+            ->name('applications.walkin');
+
         Route::post('applications/{application}/approve', [AdminApplicationController::class, 'approve'])
             ->name('applications.approve');
 

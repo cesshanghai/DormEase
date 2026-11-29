@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Models\MaintenanceRequest;
 use App\Models\Payment;
 use App\Models\Room;
+use App\Models\TenantApplication;
 use App\Models\TenantProfile;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Carbon;
@@ -50,6 +51,7 @@ class InsightsController extends Controller
             ->get()
             ->map(fn ($p) => [
                 'room' => $p->tenant?->room?->room_number ?? 'unknown',
+                'bill' => $p->type ?? 'rent', // rent, electricity or water
                 'amount_php' => (float) $p->amount,
                 'days_overdue' => $p->due_date->diffInDays($today),
             ])->values()->all();
@@ -66,6 +68,8 @@ class InsightsController extends Controller
             'beds_occupied' => TenantProfile::where('status', 'active')->whereNotNull('room_id')->count(),
             'overdue_payments' => $overdue,
             'payments_awaiting_verification' => $awaiting,
+            'new_tenant_applications_waiting' => TenantApplication::where('status', 'pending')->count(),
+            'approved_tenants_waiting_for_contract_signing' => TenantProfile::where('status', 'pending')->count(),
             'maintenance_pending' => MaintenanceRequest::where('status', 'pending')->count(),
             'maintenance_in_progress' => MaintenanceRequest::where('status', 'in_progress')->count(),
         ];
@@ -81,7 +85,9 @@ Rules:
 - Use ONLY the numbers in the snapshot. Never invent names, amounts, rooms or dates.
 - Mention rooms by room number only.
 - Each insight is one sentence, maximum 25 words, in simple English.
-- Put the most urgent item first (overdue payments, then payments awaiting verification, then maintenance, then occupancy).
+- Rent bills are due on the 1st with a grace period through the 5th, so rent only 1 to 4 days overdue has no penalty yet. Say "just past due" for it, not "late".
+- A bill can be rent, electricity or water; say which one when it matters.
+- Put the most urgent item first (overdue payments, then payments awaiting verification, then new tenant applications waiting for approval, then approved tenants waiting to sign the contract, then maintenance, then occupancy).
 - If everything looks fine, say so in one positive insight.
 - Answer with JSON only, in this exact shape:
   {"insights":[{"tone":"warning|info|good","text":"..."}]}

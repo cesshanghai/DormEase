@@ -114,7 +114,7 @@ const statusStyle: Record<string, string> = {
 };
 
 /** Same rule as App\Support\Billing::lateFee(): grace until the 5th, then 100 (up to 15 days), then 150. */
-const GRACE_DAYS = 5;
+const GRACE_DAYS = 4; // through the 5th for a bill due on the 1st
 const lateFeeFor = (daysLate: number) => (daysLate <= GRACE_DAYS ? 0 : daysLate <= 15 ? 100 : 150);
 const graceEndLabel = (due: string) => {
     const d = new Date(due);
@@ -264,7 +264,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                                 setBillMonth(e.target.value);
                                 if (e.target.value) setBillDue(`${e.target.value}-01`);
                             }}
-                            className="mt-1 block w-full min-w-0 rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                            className="mt-1 block w-full min-w-0 sm:w-auto rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
                         />
                     </label>
                     <label className="min-w-0 text-xs font-medium text-neutral-600">
@@ -273,7 +273,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                             type="date"
                             value={billDue}
                             onChange={(e) => setBillDue(e.target.value)}
-                            className="mt-1 block w-full min-w-0 rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
+                            className="mt-1 block w-full min-w-0 sm:w-auto rounded-lg border border-neutral-300 px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]"
                         />
                     </label>
                     <button
@@ -995,7 +995,7 @@ function PaymentFormModal({
                                     : autoLateFee === 0
                                       ? `Within the grace period (until ${graceEndLabel(data.due_date)}). No penalty.`
                                       : autoLateFee === 100
-                                        ? `₱100 penalty (paid after the grace period, until ${graceEndLabel(data.due_date)}).`
+                                        ? `₱100 penalty (paid after the grace period, which ended ${graceEndLabel(data.due_date)}).`
                                         : '₱100 penalty + ₱50 cutoff penalty (more than 15 days after the due date).'}
                             </p>
                         </div>

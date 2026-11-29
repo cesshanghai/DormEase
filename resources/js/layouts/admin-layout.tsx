@@ -385,10 +385,13 @@ export default function AdminLayout({
 
     return (
         <div className="admin-shell h-screen flex overflow-hidden">
+            {/* Soft rose tint to match the maroon theme. Edit the colours here. */}
             <style>{`
                 /* Page background: off-white. Cards and tables stay white (bg-white) on top of it.
                    Borders use the default Tailwind greys (neutral-200 / neutral-100). */
                 .admin-shell { background-color: #fafafa; }
+
+                /* ===== Everything below only applies on tablets and phones. The desktop layout is untouched. ===== */
 
                 /* Tablets: tables scroll sideways instead of overflowing the page */
                 @media screen and (min-width: 768px) and (max-width: 1023px) {
@@ -400,7 +403,7 @@ export default function AdminLayout({
                     .admin-shell main thead { display: none; }
                     .admin-shell main tbody tr {
                         display: block; margin: 0 0 0.75rem; padding: 0.85rem 1rem;
-                        border: 1px solid #d9bcc5; border-radius: 0.9rem; background: #f6eaed;
+                        border: 1px solid #e5e5e5; border-radius: 0.9rem; background: #ffffff;
                     }
                     .admin-shell main tbody td {
                         display: grid; grid-template-columns: 6.5rem 1fr; gap: 0.5rem; align-items: start;
@@ -408,11 +411,11 @@ export default function AdminLayout({
                     }
                     .admin-shell main tbody td::before {
                         content: attr(data-label); font-size: 0.7rem; text-transform: uppercase;
-                        letter-spacing: 0.04em; color: #ad94a1; padding-top: 0.15rem;
+                        letter-spacing: 0.04em; color: #8a8a8a; padding-top: 0.15rem;
                     }
                     .admin-shell main tbody td > * { grid-column: 2; }
                     /* first cell = the card title, no label; actions = a row of buttons, no label */
-                    .admin-shell main tbody td:first-child { display: block; padding: 0 0 0.6rem; margin-bottom: 0.35rem; border-bottom: 1px solid #e3c9d1; }
+                    .admin-shell main tbody td:first-child { display: block; padding: 0 0 0.6rem; margin-bottom: 0.35rem; border-bottom: 1px solid #f0f0f0; }
                     .admin-shell main tbody td:first-child::before,
                     .admin-shell main tbody td[data-label=""]::before,
                     .admin-shell main tbody td:not([data-label])::before { display: none; }
@@ -424,12 +427,13 @@ export default function AdminLayout({
                 @media screen and (max-width: 639px) {
                     .admin-shell main .justify-between { flex-wrap: wrap; row-gap: 0.75rem; }
                 }
-                /* Mobile browsers: use the visible height (the address bar would hide the bottom) */
-                @supports (height: 100dvh) {
-                    .admin-shell, .admin-shell > aside, .admin-shell > div:last-child { height: 100dvh; }
+                /* Phones and tablets: use the visible height (the browser address bar would hide the bottom) */
+                @media screen and (max-width: 1023px) {
+                    @supports (height: 100dvh) {
+                        .admin-shell, .admin-shell > aside, .admin-shell > div:last-child { height: 100dvh; }
+                    }
                 }
             `}</style>
-
             {/* Dim the page behind the menu on phones/tablets */}
             {navOpen && <div className="fixed inset-0 z-40 bg-black/40 lg:hidden" onClick={() => setNavOpen(false)} />}
 
@@ -506,7 +510,8 @@ export default function AdminLayout({
                 </Link>
             </aside>
 
-            {/* Main: only <main> scrolls */}
+            {/* Main */}
+            {/* FIX 3: h-screen para ang <main> lang ang mag-scroll */}
             <div className="flex-1 flex flex-col min-w-0 h-screen">
                 <header className="relative z-30 h-16 shrink-0 border-b border-neutral-200 bg-white flex items-center justify-between px-4 md:px-8">
                     <div className="flex min-w-0 items-center gap-3 text-sm text-neutral-500">
@@ -526,9 +531,7 @@ export default function AdminLayout({
                         </div>
                     </div>
                     <div className="flex shrink-0 items-center gap-3 text-sm text-neutral-500">
-                        <span className="hidden md:inline">
-                            {new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}
-                        </span>
+                        <span className="hidden md:inline">{new Date().toLocaleDateString('en-US', { weekday: 'long', month: 'short', day: 'numeric', year: 'numeric' })}</span>
                         <NotificationBell />
                         <AvatarMenu user={user} />
                     </div>

@@ -54,14 +54,17 @@ export default function FrontDeskChat({
                 },
                 body: JSON.stringify({ messages: next }),
             });
-            const json = await res.json();
-            setMessages([
-                ...next,
-                {
-                    role: 'assistant',
-                    content: json.reply ?? 'Something went wrong. Please contact the front desk.',
-                },
-            ]);
+            const json = await res.json().catch(() => ({}));
+
+            // No "reply" means the server itself failed before reaching the AI; say why.
+            let reply: string = json.reply;
+            if (!reply) {
+                if (res.status === 429) reply = 'You are sending messages too quickly. Please wait a minute and try again.';
+                else if (res.status === 419) reply = 'This page expired. Please refresh the page and try again.';
+                else reply = `Something went wrong (error ${res.status}). Please contact the front desk.`;
+            }
+
+            setMessages([...next, { role: 'assistant', content: reply }]);
         } catch {
             setMessages([
                 ...next,
