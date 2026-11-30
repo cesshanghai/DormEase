@@ -129,6 +129,7 @@ class _TenantHomeState extends State<TenantHome> {
                           tenant: tenant,
                           bills: bills,
                           onSeeHistory: () => setState(() => _index = 1),
+                          onNavigateTab: (tab) => setState(() => _index = tab),
                         ),
                   HistoryScreen(
                     user: user,
@@ -675,11 +676,13 @@ class _HomeTab extends StatelessWidget {
   final Tenant? tenant;
   final List<Bill> bills;
   final VoidCallback onSeeHistory;
+  final ValueChanged<int> onNavigateTab;
   const _HomeTab({
     required this.user,
     required this.tenant,
     required this.bills,
     required this.onSeeHistory,
+    required this.onNavigateTab,
   });
 
   void _push(BuildContext context, Widget page) {
@@ -695,31 +698,21 @@ class _HomeTab extends StatelessWidget {
 
     return Scaffold(
       appBar: AppBar(
-        title: const Row(
-          children: [
-            Icon(DormEaseIcons.rooms, color: kMaroon),
-            SizedBox(width: 8),
-            Text('DormEase', style: TextStyle(fontWeight: FontWeight.w700)),
-          ],
-        ),
+        title: const DormEaseBrand(iconSize: 26),
         actions: [
-          Builder(builder: (context) {
-            final n = buildBillNotices(bills).length;
-            return IconButton(
-              onPressed: () => _push(
-                context,
-                NotificationsScreen(
-                  user: user,
-                  currentRoomNumber: tenant?.roomNumber,
-                ),
+          _TenantNotificationBell(
+            user: user,
+            bills: bills,
+            currentRoomNumber: tenant?.roomNumber,
+            onOpen: () => _push(
+              context,
+              NotificationsScreen(
+                user: user,
+                currentRoomNumber: tenant?.roomNumber,
+                onNavigateTab: onNavigateTab,
               ),
-              icon: Badge(
-                isLabelVisible: n > 0,
-                label: Text('$n'),
-                child: const Icon(DormEaseIcons.notifications),
-              ),
-            );
-          }),
+            ),
+          ),
         ],
       ),
       body: Center(
@@ -967,6 +960,54 @@ class _RentCard extends StatelessWidget {
             ),
           ],
         ],
+      ),
+    );
+  }
+}
+
+class _TenantNotificationBell extends StatelessWidget {
+  final AppUser user;
+  final List<Bill> bills;
+  final String? currentRoomNumber;
+  final VoidCallback onOpen;
+
+  const _TenantNotificationBell({
+    required this.user,
+    required this.bills,
+    required this.currentRoomNumber,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final readStore = TenantNotificationReadStore.forUser(user.uid);
+    return StreamBuilder<List<Announcement>>(
+      stream: Db.announcements(),
+      builder: (context, aSnap) => StreamBuilder<List<Maintenance>>(
+        stream: Db.tenantMaintenance(user.uid),
+        builder: (context, mSnap) {
+          final notices = buildTenantNotifications(
+            bills: bills,
+            announcements: aSnap.data,
+            maintenance: mSnap.data,
+            currentRoomNumber: currentRoomNumber,
+          );
+          return AnimatedBuilder(
+            animation: readStore,
+            builder: (context, _) {
+              final unread = readStore.unreadCount(notices);
+              return IconButton(
+                tooltip: 'Notifications',
+                onPressed: onOpen,
+                icon: Badge(
+                  isLabelVisible: unread > 0,
+                  label: Text(unread > 9 ? '9+' : '$unread'),
+                  child: const Icon(DormEaseIcons.notifications),
+                ),
+              );
+            },
+          );
+        },
       ),
     );
   }

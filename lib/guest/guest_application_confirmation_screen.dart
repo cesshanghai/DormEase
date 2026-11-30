@@ -3,16 +3,23 @@ import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
+import '../core/firebase_emulators.dart';
 import '../core/services/db.dart';
 
 /// Minimal bearer-link confirmation screen. The callable returns no applicant PII.
 class GuestApplicationConfirmationScreen extends StatefulWidget {
   final String applicationId;
   final String token;
+  final Future<Map<String, Object?>> Function({
+    required String applicationId,
+    required String token,
+  })? loadConfirmation;
+
   const GuestApplicationConfirmationScreen({
     super.key,
     required this.applicationId,
     required this.token,
+    this.loadConfirmation,
   });
 
   @override
@@ -23,6 +30,7 @@ class GuestApplicationConfirmationScreen extends StatefulWidget {
 class _GuestApplicationConfirmationScreenState
     extends State<GuestApplicationConfirmationScreen> {
   late Future<Map<String, Object?>> _status;
+  Map<String, Object?>? _lastLoadedData;
   bool _busy = false;
   bool _moveInDateSelected = false;
   String? _selectedMoveInDate;
@@ -35,7 +43,9 @@ class _GuestApplicationConfirmationScreenState
   }
 
   Future<Map<String, Object?>> _load() async {
-    final data = await Db.getGuestApplicationConfirmation(
+    final loader =
+        widget.loadConfirmation ?? Db.getGuestApplicationConfirmation;
+    final data = await loader(
       applicationId: widget.applicationId,
       token: widget.token,
     );
@@ -48,6 +58,7 @@ class _GuestApplicationConfirmationScreenState
               ? earliest
               : null;
     }
+    _lastLoadedData = data;
     return data;
   }
 
@@ -161,7 +172,18 @@ class _GuestApplicationConfirmationScreenState
         intendedMoveInDate: intendedMoveInDate,
       );
       if (!mounted) return;
-      setState(() => _status = _load());
+      // Confirmation succeeded — show success state immediately using cached data.
+      // Do NOT re-fetch: the token is still technically valid, but a network
+      // failure during refresh must never turn a successful confirmation into an
+      // error message. We build the confirmed map locally from the last loaded data.
+      final previous = _lastLoadedData ?? {};
+      setState(() {
+        _status = Future.value({
+          ...previous,
+          'status': 'confirmed_awaiting_move_in',
+          'intendedMoveInDate': intendedMoveInDate,
+        });
+      });
     } on FirebaseFunctionsException catch (error) {
       if (mounted) {
         setState(() => _error = _confirmationErrorMessage(error));
@@ -179,10 +201,15 @@ class _GuestApplicationConfirmationScreenState
   @override
   Widget build(BuildContext context) => Scaffold(
         appBar: AppBar(title: const Text('Application confirmation')),
-        body: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 520),
-            child: FutureBuilder<Map<String, Object?>>(
+        body: SafeArea(
+          child: LayoutBuilder(
+            builder: (context, constraints) => SingleChildScrollView(
+              child: ConstrainedBox(
+                constraints: BoxConstraints(minHeight: constraints.maxHeight),
+                child: Center(
+                  child: ConstrainedBox(
+                    constraints: const BoxConstraints(maxWidth: 520),
+                    child: FutureBuilder<Map<String, Object?>>(
               future: _status,
               builder: (context, snapshot) {
                 if (snapshot.hasError) {
@@ -191,7 +218,29 @@ class _GuestApplicationConfirmationScreenState
                       retry: true);
                 }
                 if (!snapshot.hasData) {
-                  return const CircularProgressIndicator();
+                  return Card(
+                    margin: const EdgeInsets.all(20),
+                    child: Padding(
+                      padding: const EdgeInsets.all(24),
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            'Verifying your application…',
+                            style: Theme.of(context).textTheme.titleLarge,
+                          ),
+                          const SizedBox(height: 16),
+                          const LinearProgressIndicator(),
+                          const SizedBox(height: 12),
+                          const Text(
+                            'Please wait while we validate your confirmation link.',
+                            style: TextStyle(color: Colors.black54),
+                          ),
+                        ],
+                      ),
+                    ),
+                  );
                 }
                 final data = snapshot.data!;
                 final status = data['status'];
@@ -294,7 +343,9 @@ class _GuestApplicationConfirmationScreenState
                                           child: CircularProgressIndicator(
                                               strokeWidth: 2))
                                       : const Text(
-                                          'Confirm approval and selected date'),
+                                          'Confirm approval and selected date',
+                                          textAlign: TextAlign.center,
+                                        ),
                                 )),
                           ],
                         ]),
@@ -302,19 +353,39 @@ class _GuestApplicationConfirmationScreenState
                 );
               },
             ),
+                  ),
+                ),
+              ),
+            ),
           ),
         ),
       );
 
-  Widget _message(String message, {bool retry = false}) => Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Text(message),
-          if (retry)
-            TextButton(
-              onPressed: () => setState(() => _status = _load()),
-              child: const Text('Retry'),
-            )
-        ],
+  Widget _message(String message, {bool retry = false}) => Card(
+        margin: const EdgeInsets.all(20),
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(message, textAlign: TextAlign.center),
+              if (kDebugMode) ...[
+                const SizedBox(height: 8),
+                Text(
+                  'Debug endpoint: ${firebaseFunctionsEndpointForDiagnostics()}',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ],
+              if (retry) ...[
+                const SizedBox(height: 8),
+                TextButton(
+                  onPressed: () => setState(() => _status = _load()),
+                  child: const Text('Retry'),
+                ),
+              ],
+            ],
+          ),
+        ),
       );
 }

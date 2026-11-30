@@ -5,7 +5,7 @@ import 'package:flutter/material.dart';
 import '../portal_access.dart';
 import '../services/auth_service.dart';
 import '../theme.dart';
-import '../widgets.dart' show infoDialog, toast;
+import '../widgets.dart' show DormEaseBrand, infoDialog, toast;
 
 // Colors for the admin login (same look as the Laravel version).
 const _kPageDark = kMaroonDark;
@@ -196,21 +196,7 @@ class _LoginScreenState extends State<LoginScreen> {
         children: [
           Row(
             children: [
-              Container(
-                width: 36,
-                height: 36,
-                decoration: BoxDecoration(
-                    color: Colors.white.withValues(alpha: 0.15),
-                    borderRadius: BorderRadius.circular(10)),
-                child: const Icon(Icons.apartment_outlined,
-                    color: Colors.white, size: 20),
-              ),
-              const SizedBox(width: 10),
-              const Text('DormEase',
-                  style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700)),
+              const DormEaseBrand(iconSize: 28, onDark: true),
               const Spacer(),
               Container(
                 padding:
@@ -777,23 +763,9 @@ class _LoginScreenState extends State<LoginScreen> {
   }
 
   Widget _tenantLogoRow() {
-    return Row(
+    return const Row(
       children: [
-        Container(
-          width: 36,
-          height: 36,
-          decoration: BoxDecoration(
-              color: Colors.white.withValues(alpha: 0.12),
-              borderRadius: BorderRadius.circular(10)),
-          child: const Icon(Icons.apartment_outlined,
-              color: Color(0xFFFFB3C6), size: 20),
-        ),
-        const SizedBox(width: 10),
-        const Text('DormEase',
-            style: TextStyle(
-                color: Colors.white,
-                fontSize: 18,
-                fontWeight: FontWeight.w700)),
+        DormEaseBrand(iconSize: 28, onDark: true),
       ],
     );
   }

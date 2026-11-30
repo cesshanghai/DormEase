@@ -1,0 +1,17 @@
+{
+  "hosting": {
+    "public": "admin-web/build/admin-live-rc",
+    "ignore": [
+      "firebase.json",
+      "firebase.admin-live-rc.json",
+      "**/.*",
+      "**/node_modules/**"
+    ],
+    "rewrites": [
+      {
+        "source": "**",
+        "destination": "/index.html"
+      }
+    ]
+  }
+}

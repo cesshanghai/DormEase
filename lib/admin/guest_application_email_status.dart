@@ -3,25 +3,26 @@ import 'package:intl/intl.dart';
 
 import '../core/theme.dart';
 
-/// Compact invitation status and secondary manual-link fallback for the
-/// Guest Application details dialog.
+/// Compact invitation delivery status for the Guest Application details dialog.
 class GuestApplicationEmailStatus extends StatelessWidget {
   const GuestApplicationEmailStatus({
     super.key,
     required this.status,
     required this.email,
     required this.busy,
-    required this.onCopyLink,
     required this.onRetry,
     required this.onResend,
     this.sentAt,
+    this.failureMessage,
+    this.testOverrideUsed = false,
   });
 
   final String status;
   final String email;
   final bool busy;
   final DateTime? sentAt;
-  final VoidCallback onCopyLink;
+  final String? failureMessage;
+  final bool testOverrideUsed;
   final VoidCallback onRetry;
   final VoidCallback onResend;
 
@@ -30,17 +31,29 @@ class GuestApplicationEmailStatus extends StatelessWidget {
     final sent = status == 'sent';
     final unavailable = status == 'not_configured';
     final failed = status == 'failed';
+    final blocked = status == 'blocked';
+    final disabled = status == 'disabled';
+    final retryable = failed || unavailable || blocked || disabled;
     final tone = sent
         ? kSuccess
-        : unavailable
+        : unavailable || blocked || disabled
             ? kWarning
             : failed
                 ? kError
                 : kInfo;
     final message = switch (status) {
-      'sent' => 'Confirmation invitation sent to $email',
-      'failed' => 'Invitation email could not be delivered.',
-      'not_configured' => 'Email service is not configured. No email was sent.',
+      'sent' when testOverrideUsed =>
+        'TEST email request accepted by the provider for the configured local test inbox. The applicant was not emailed.',
+      'sent' =>
+        'Invitation request accepted by the email provider for $email. Inbox delivery is not confirmed.',
+      'failed' => failureMessage ??
+          'The invitation email request failed. You can retry it.',
+      'not_configured' =>
+        'Email service configuration is missing. No email was sent. Retry after it is corrected.',
+      'disabled' =>
+        'Local email delivery is disabled. No email was sent. Enable it before retrying.',
+      'blocked' =>
+        'Blocked by the local test recipient allowlist. Add this exact address before retrying.',
       'pending' || 'sending' => 'Invitation email is being processed.',
       'expired' =>
         'The confirmation deadline has expired. No email can be sent.',
@@ -72,11 +85,11 @@ class GuestApplicationEmailStatus extends StatelessWidget {
                           fontSize: 13,
                           height: 1.4,
                           fontWeight: FontWeight.w600)),
-                  if (sentAt != null)
+                  if (sent && sentAt != null)
                     Padding(
                       padding: const EdgeInsets.only(top: 3),
                       child: Text(
-                          'Sent ${DateFormat('MMM d, yyyy · h:mm a').format(sentAt!)}',
+                          'Accepted by provider ${DateFormat('MMM d, yyyy · h:mm a').format(sentAt!)}',
                           style: const TextStyle(
                               color: kTextSecondary, fontSize: 11.5)),
                     ),
@@ -84,7 +97,7 @@ class GuestApplicationEmailStatus extends StatelessWidget {
               ),
             ),
           ]),
-          if (failed || sent) ...[
+          if (retryable || sent) ...[
             const SizedBox(height: 8),
             Align(
               alignment: Alignment.centerLeft,
@@ -96,31 +109,13 @@ class GuestApplicationEmailStatus extends StatelessWidget {
                         height: 15,
                         child: CircularProgressIndicator(strokeWidth: 2))
                     : const Icon(Icons.mark_email_unread_outlined, size: 17),
-                label: Text(
-                    sent ? 'Resend invitation' : 'Retry sending invitation'),
+                label: const Text('Resend Approval Email'),
               ),
             ),
           ] else if (status == 'pending' || status == 'sending') ...[
             const SizedBox(height: 10),
             const LinearProgressIndicator(minHeight: 2),
           ],
-          const Divider(height: 20),
-          const Text('Fallback option',
-              style: TextStyle(
-                  color: kTextSecondary,
-                  fontSize: 11.5,
-                  fontWeight: FontWeight.w700)),
-          const SizedBox(height: 2),
-          const Text('Copying a link does not send an email.',
-              style: TextStyle(color: kTextSecondary, fontSize: 11.5)),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: busy ? null : onCopyLink,
-              icon: const Icon(Icons.link, size: 17),
-              label: const Text('Copy confirmation link manually'),
-            ),
-          ),
         ],
       ),
     );

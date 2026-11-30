@@ -30,6 +30,9 @@ class _StaffPageState extends State<StaffPage> {
   int _page = 0;
   String? _flash;
   final Set<String> _busyStaffIds = {};
+  final Set<String> _passwordEmailRetryStaffIds = {};
+  final Set<String> _setupEmailRetryStaffIds = {};
+  final Map<String, String> _passwordEmailRetryAddresses = {};
 
   @override
   void dispose() {
@@ -92,9 +95,14 @@ class _StaffPageState extends State<StaffPage> {
         children: [
           ActionIcon(
             icon: Icons.link,
-            tooltip: s.authUid == null
-                ? 'Link existing or create sign-in account'
-                : 'Request a password reset email',
+            tooltip:
+                _passwordEmailRetryStaffIds.contains(s.id)
+                    ? (_setupEmailRetryStaffIds.contains(s.id)
+                        ? 'Retry Setup Email'
+                        : 'Retry Password Reset Email')
+                    : s.authUid == null
+                        ? 'Set Up Account'
+                        : 'Send Password Reset Email',
             onPressed: !s.deletionPending &&
                     s.status == 'active' &&
                     !_busyStaffIds.contains(s.id)
@@ -663,47 +671,87 @@ class _StaffPageState extends State<StaffPage> {
   }
 
   Future<void> _manageAccount(BuildContext context, StaffMember staff) async {
-    final controller = TextEditingController(text: staff.accountEmail ?? '');
+    final retryOnly = _passwordEmailRetryStaffIds.contains(staff.id);
+    final setupEmailRetry =
+        retryOnly && _setupEmailRetryStaffIds.contains(staff.id);
+    final isLinked = staff.authUid != null || retryOnly;
+    final setupFlow = !isLinked || setupEmailRetry;
+    final retryActionLabel = setupFlow
+        ? 'Retry setup email'
+        : 'Retry password reset email';
+    final controller = TextEditingController(
+      text: staff.accountEmail ?? _passwordEmailRetryAddresses[staff.id] ?? '',
+    );
     final request = await showDialog<_StaffAccountRequest>(
       context: context,
       builder: (dialogContext) => AlertDialog(
-        title: Text(staff.authUid == null
-            ? 'Set up ${staff.fullName}\'s sign-in'
-            : 'Request password reset'),
+        title: Text(!isLinked
+            ? 'Set Up Staff Account'
+            : setupEmailRetry
+                ? 'Retry Setup Email'
+                : 'Staff Password Reset'),
         content: SizedBox(
-          width: 360,
-          child: TextField(
-            controller: controller,
-            enabled: staff.authUid == null,
-            keyboardType: TextInputType.emailAddress,
-            decoration: InputDecoration(
-              labelText: 'Staff sign-in email',
-              helperText: staff.authUid == null
-                  ? 'Create a new account, or link an existing Staff account. Tenant and Admin accounts cannot be linked.'
-                  : 'This requests a password reset link. If the Staff member already has a password, they can choose a new one from the link.',
-            ),
+          width: 400,
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              if (!isLinked) ...[
+                Text(
+                  'Create or link the sign-in account for ${staff.fullName}.',
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 6),
+                const Text(
+                  'Enter the Staff member’s email address. DormEase will create an account or link an eligible existing account, then request a password setup email. Tenant and Admin accounts cannot be linked.',
+                  style: TextStyle(
+                      fontSize: 12, color: kTextSecondary, height: 1.4),
+                ),
+                const SizedBox(height: 12),
+              ] else ...[
+                Text(
+                  setupEmailRetry
+                      ? 'The Staff account is linked. Retry sending the password setup email to ${staff.fullName}.'
+                      : 'Send a password reset link to ${staff.fullName}\'s registered email.',
+                  style: const TextStyle(
+                      fontSize: 13, fontWeight: FontWeight.w600),
+                ),
+                const SizedBox(height: 12),
+              ],
+              TextField(
+                controller: controller,
+                enabled: !isLinked,
+                keyboardType: TextInputType.emailAddress,
+                decoration: InputDecoration(
+                  labelText:
+                      isLinked ? 'Staff email address' : 'Staff Email Address',
+                  hintText: isLinked ? null : 'staff.member@gmail.com',
+                  helperText: isLinked
+                      ? 'This action only sends the password email; it does not create or relink an account.'
+                      : 'The password is never shown to the Admin or stored in DormEase.',
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
           TextButton(
               onPressed: () => Navigator.pop(dialogContext),
               child: const Text('Cancel')),
-          if (staff.authUid == null)
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext,
-                  _StaffAccountRequest(controller.text.trim(), false)),
-              child: const Text('Link compatible Staff account'),
-            ),
           FilledButton(
             onPressed: () => Navigator.pop(
                 dialogContext,
                 _StaffAccountRequest(
-                  staff.accountEmail ?? controller.text.trim(),
-                  staff.authUid == null,
+                  isLinked
+                      ? (staff.accountEmail ?? controller.text.trim())
+                      : controller.text.trim(),
                 )),
-            child: Text(staff.authUid == null
-                ? 'Create new account'
-                : 'Send password reset email'),
+            child: Text(isLinked
+                ? (setupEmailRetry
+                    ? 'Retry Setup Email'
+                    : 'Send Password Reset Email')
+                : 'Set Up Account'),
           ),
         ],
       ),
@@ -712,55 +760,94 @@ class _StaffPageState extends State<StaffPage> {
     if (request == null || request.email.isEmpty) return;
     final email = request.email.trim().toLowerCase();
     if (InputValidation.emailError(email) != null) {
-      toast(context, 'Enter a valid Staff sign-in email.');
+      if (context.mounted) toast(context, 'Enter a valid Staff sign-in email.');
       return;
     }
     if (_busyStaffIds.contains(staff.id)) return;
     setState(() => _busyStaffIds.add(staff.id));
     try {
-      if (staff.authUid == null && request.provisionNew) {
+      if (!isLinked) {
         await Db.provisionStaffAccount(staffId: staff.id, email: email);
-        try {
-          await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
-          if (mounted) {
-            _showFlash(
-                'Staff account created. Password setup email request submitted; delivery is unconfirmed.');
-          }
-        } catch (error) {
-          if (mounted) {
-            toast(context,
-                'Account created and linked, but setup email request failed. Use the password reset action to retry. $error');
-          }
-        }
-      } else if (staff.authUid == null) {
+      } else if (!retryOnly && staff.authUid != null) {
+        // Revalidate the existing link and refresh Auth displayName from the
+        // Staff profile before Firebase generates its password-reset email.
         await Db.linkStaffAccount(staff.id, email);
-        if (mounted) {
-          _showFlash(
-              'Existing Staff account linked. They can sign in with their current password; use Forgot Password if needed.');
-        }
-      } else {
+      }
+      try {
+        // This separate retry path never calls account setup again.
         await FirebaseAuth.instance.sendPasswordResetEmail(email: email);
         if (mounted) {
-          _showFlash(
-              'Password setup email request submitted; delivery is unconfirmed.');
+          setState(() {
+            _passwordEmailRetryStaffIds.remove(staff.id);
+            _setupEmailRetryStaffIds.remove(staff.id);
+            _passwordEmailRetryAddresses.remove(staff.id);
+          });
+          _showFlash(isLinked
+              ? 'Firebase accepted the password email request for $email.'
+              : 'Staff account successfully set up. Firebase accepted the password setup email request for $email.');
+        }
+      } on FirebaseAuthException catch (error) {
+        if (mounted) {
+          setState(() {
+            _passwordEmailRetryStaffIds.add(staff.id);
+            if (isLinked && !setupEmailRetry) {
+              _setupEmailRetryStaffIds.remove(staff.id);
+            } else {
+              _setupEmailRetryStaffIds.add(staff.id);
+            }
+            _passwordEmailRetryAddresses[staff.id] = email;
+          });
+        }
+        if (mounted) {
+          toast(
+            context,
+            '${setupFlow ? 'Staff account was successfully set up, but the password email could not be sent.' : 'The password reset email could not be sent.'} ${staffPasswordSetupEmailErrorMessage(code: error.code)} $retryActionLabel to try again.',
+          );
+        }
+      } catch (_) {
+        if (mounted) {
+          setState(() {
+            _passwordEmailRetryStaffIds.add(staff.id);
+            if (isLinked && !setupEmailRetry) {
+              _setupEmailRetryStaffIds.remove(staff.id);
+            } else {
+              _setupEmailRetryStaffIds.add(staff.id);
+            }
+            _passwordEmailRetryAddresses[staff.id] = email;
+          });
+          toast(
+            context,
+            '${setupFlow ? 'Staff account was successfully set up, but the password email could not be sent.' : 'The password reset email could not be sent.'} $retryActionLabel to try again.',
+          );
         }
       }
     } on FirebaseFunctionsException catch (error) {
       if (context.mounted) {
         toast(
           context,
-          adminAccountEmailConflictMessage(
-                code: error.code,
-                details: error.details,
-                staffProvisioning: request.provisionNew,
-              ) ??
-              error.message ??
-              'Could not set up the Staff account.',
+          staffAccountSetupErrorMessage(
+            code: error.code,
+            message: error.message,
+            details: error.details,
+            staffProvisioning: !isLinked,
+          ),
+        );
+      }
+    } on FirebaseAuthException catch (error) {
+      if (context.mounted) {
+        toast(
+          context,
+          '${staffPasswordSetupEmailErrorMessage(code: error.code)} Retry the password setup email action to try again.',
         );
       }
     } catch (_) {
       if (context.mounted) {
-        toast(context, 'Could not set up the Staff account. Please try again.');
+        toast(
+          context,
+          isLinked
+              ? 'Could not send the password reset email. Please try again.'
+              : 'Could not set up the Staff account. Please try again.',
+        );
       }
     } finally {
       if (mounted) setState(() => _busyStaffIds.remove(staff.id));
@@ -854,8 +941,7 @@ class _StaffForm {
 
 class _StaffAccountRequest {
   final String email;
-  final bool provisionNew;
-  const _StaffAccountRequest(this.email, this.provisionNew);
+  const _StaffAccountRequest(this.email);
 }
 
 class _StaffDialog extends StatefulWidget {

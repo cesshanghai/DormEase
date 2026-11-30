@@ -1,0 +1,257 @@
+rules_version = '2';
+
+// DormEase security rules. These really enforce the billing rules:
+// a modified app cannot bypass them.
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    function signedIn() {
+      return request.auth != null;
+    }
+    function isOwner(uid) {
+      return signedIn() && request.auth.uid == uid;
+    }
+    function tenantAccountEnabled() {
+      let profile = get(/databases/$(database)/documents/users/$(request.auth.uid));
+      return signedIn()
+        && profile.data.role == 'tenant'
+        && (!('tenantAccessDisabled' in profile.data)
+          || profile.data.tenantAccessDisabled != true);
+    }
+    function isAdmin() {
+      return signedIn()
+        && get(/databases/$(database)/documents/users/$(request.auth.uid)).data.role == 'admin';
+    }
+    function isAssignedStaff(data) {
+      return signedIn() && staffCanReadAssignment(
+        data,
+        get(/databases/$(database)/documents/users/$(request.auth.uid)).data,
+      );
+    }
+    function assignmentUnchanged() {
+      return !request.resource.data.diff(resource.data).affectedKeys()
+        .hasAny(['assignedTo', 'assignedName']);
+    }
+    function staffCanReadAssignment(data, profile) {
+      return profile.role == 'staff'
+        && profile.staffId is string
+        && data.assignedTo == profile.staffId
+        && get(/databases/$(database)/documents/staff/$(profile.staffId)).data.authUid == request.auth.uid
+        && get(/databases/$(database)/documents/staff/$(profile.staffId)).data.status == 'active';
+    }
+    function validAnnouncement() {
+      let data = request.resource.data;
+      return data.title is string
+        && data.title.matches('.*\\S.*')
+        && data.title.size() <= 120
+        && data.message is string
+        && data.message.matches('.*\\S.*')
+        && data.message.size() <= 10000
+        && data.audience in ['public', 'tenants', 'guests']
+        && (!('imageUrl' in data)
+          || data.imageUrl == null
+          || (data.imageUrl is string
+            && data.imageUrl.size() <= 2048
+            && data.imageUrl.matches('https://res[.]cloudinary[.]com/.*')));
+    }
+    function validMaintenanceCategory(category) {
+      return category in ['Plumbing', 'Electrical', 'Furniture', 'Cleaning'];
+    }
+    function validMaintenancePhoto(photoUrl, required) {
+      return (required && photoUrl is string
+          && photoUrl.size() <= 2048
+          && photoUrl.matches('https://res[.]cloudinary[.]com/.*'))
+        || (!required && (photoUrl == null
+          || (photoUrl is string
+            && photoUrl.size() <= 2048
+            && photoUrl.matches('https://res[.]cloudinary[.]com/.*'))));
+    }
+    function validTenantMaintenanceCreate() {
+      let data = request.resource.data;
+      let tenant = get(/databases/$(database)/documents/tenants/$(request.auth.uid)).data;
+      return data.keys().hasAll([
+          'tenantId', 'tenantName', 'roomNumber', 'category', 'aiSuggested',
+          'description', 'photoUrl', 'status', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'tenantName', 'roomNumber', 'category', 'aiSuggested',
+          'description', 'photoUrl', 'status', 'createdAt'
+        ])
+        && data.tenantId == request.auth.uid
+        && data.tenantName == tenant.fullName
+        && data.roomNumber == tenant.roomNumber
+        && validMaintenanceCategory(data.category)
+        && (data.aiSuggested == null || validMaintenanceCategory(data.aiSuggested))
+        && data.description is string
+        && data.description.size() > 0
+        && data.description.size() <= 5000
+        && validMaintenancePhoto(data.photoUrl, true)
+        && data.status == 'pending'
+        && data.createdAt is timestamp;
+    }
+    function validAdminWorkOrderCreate() {
+      let data = request.resource.data;
+      let reporterPath = /databases/$(database)/documents/tenants/$(data.tenantId);
+      let assignmentIsValid = data.assignedTo == null
+          && data.assignedName == null
+          && data.status == 'pending';
+      return data.keys().hasAll([
+          'tenantId', 'tenantName', 'internal', 'roomNumber', 'category',
+          'priority', 'aiSuggested', 'description', 'photoUrl', 'status',
+          'assignedTo', 'assignedName', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'tenantId', 'tenantName', 'internal', 'roomNumber', 'category',
+          'priority', 'aiSuggested', 'description', 'photoUrl', 'status',
+          'assignedTo', 'assignedName', 'createdAt'
+        ])
+        && data.tenantId is string
+        && data.tenantName is string
+        && data.tenantName.size() > 0
+        && data.tenantName.size() <= 120
+        && data.internal is bool
+        && (data.internal
+          ? data.tenantId == request.auth.uid
+          : exists(reporterPath)
+            && data.tenantName == get(reporterPath).data.fullName
+            && data.roomNumber == get(reporterPath).data.roomNumber)
+        && data.roomNumber is string
+        && data.roomNumber.size() <= 40
+        && validMaintenanceCategory(data.category)
+        && data.priority in ['routine', 'urgent']
+        && data.aiSuggested == null
+        && data.description is string
+        && data.description.size() > 0
+        && data.description.size() <= 5000
+        && validMaintenancePhoto(data.photoUrl, false)
+        && assignmentIsValid
+        && data.createdAt is timestamp;
+    }
+    function canReadAnnouncement() {
+      let audience = resource.data.audience;
+      return isAdmin()
+        || audience == 'public'
+        || (!signedIn() && audience == 'guests')
+        || (tenantAccountEnabled() && audience == 'tenants');
+    }
+    function billOutstanding(data) {
+      let rentPaid = ('rentPaid' in data && data.rentPaid is number) ? data.rentPaid : 0;
+      let feePaid = ('lateFeePaid' in data && data.lateFeePaid is number) ? data.lateFeePaid : 0;
+      let fee = ('lateFee' in data && data.lateFee is number) ? data.lateFee : 0;
+      let rentBalance = data.amount > rentPaid ? data.amount - rentPaid : 0;
+      let feeBalance = fee > feePaid ? fee - feePaid : 0;
+      return rentBalance + feeBalance;
+    }
+
+    match /users/{uid} {
+      allow read: if isOwner(uid) || isAdmin();
+      // Tenant account/profile creation and deletion use Admin SDK callables.
+      allow create, delete: if false;
+      // A resident may only clear her own "must change password" flag.
+      allow update: if (isAdmin()
+          && !request.resource.data.diff(resource.data).affectedKeys().hasAny([
+            'role', 'tenantAccessDisabled', 'onboardingStatus', 'onboardingRequestId',
+            'onboardingEmailSentAt', 'onboardingCompletedAt', 'mustChangePassword'
+          ]))
+        || (isOwner(uid)
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['mustChangePassword']));
+    }
+
+    match /rooms/{id} {
+      // Public QR pages use the sanitized getPublicRoomDetails callable. Never
+      // expose room documents directly to anonymous clients.
+      allow read: if signedIn();
+      allow write: if false;
+    }
+
+    match /tenants/{uid} {
+      allow read: if isAdmin() || (isOwner(uid) && tenantAccountEnabled());
+      allow create, update, delete: if false;
+    }
+
+    match /staff/{id} {
+      // Staff lifecycle changes run through Admin-authorized callables so the
+      // assigned-job integrity checks cannot be bypassed by client writes.
+      allow read: if isAdmin();
+      allow create, update, delete: if false;
+    }
+
+    // Bill creation and financial-field changes run through role-checked
+    // callables. Clients may still update non-financial admin metadata, and a
+    // tenant may attach proof to their own open bill.
+    match /bills/{id} {
+      allow read: if isAdmin() || (tenantAccountEnabled()
+        && resource.data.tenantId == request.auth.uid);
+      allow create: if false;
+      allow delete: if false;
+      allow update: if (isAdmin()
+          && request.resource.data.diff(resource.data).affectedKeys()
+            .hasOnly(['reminderMessage', 'reminderSentAt']))
+        // A resident can only attach GCash proof (the Cloudinary URL) to HER OWN open bill:
+        // unpaid, no proof yet. No bill = nothing to update = request denied.
+        || (tenantAccountEnabled()
+            && resource.data.tenantId == request.auth.uid
+            // Legacy bills may not have explicit lifecycle/proof flags. The
+            // Admin/Tenant Bill parser treats a missing status as pending and
+            // a missing proof flag as false; keep proof submission aligned.
+            && (!('status' in resource.data)
+              || resource.data.status in ['pending', 'partially_paid'])
+            && (!('hasProof' in resource.data)
+              || resource.data.hasProof == false
+              || resource.data.hasProof == null)
+            && request.resource.data.hasProof == true
+            && request.resource.data.paymentMethod == 'GCash'
+            && request.resource.data.proofAmount is number
+            && request.resource.data.proofAmount > 0
+            && request.resource.data.proofAmount <= billOutstanding(resource.data)
+            && request.resource.data.diff(resource.data).affectedKeys()
+                 .hasOnly(['hasProof', 'proofUrl', 'proofAmount', 'paymentMethod', 'proofSubmittedAt', 'rejectionReason']));
+    }
+
+    match /bills/{billId}/payments/{paymentId} {
+      allow read: if isAdmin()
+        || (tenantAccountEnabled()
+          && get(/databases/$(database)/documents/bills/$(billId)).data.tenantId == request.auth.uid);
+      allow write: if false;
+    }
+
+    match /maintenance/{id} {
+      allow read: if isAdmin()
+        || (tenantAccountEnabled() && resource.data.tenantId == request.auth.uid)
+        || isAssignedStaff(resource.data);
+      allow create: if (isAdmin() && validAdminWorkOrderCreate())
+        || (tenantAccountEnabled() && validTenantMaintenanceCreate());
+      // Assignment changes must use the callable so Auth enabled state,
+      // Staff linkage, and job status are checked together.
+      allow update: if isAdmin() && assignmentUnchanged();
+      allow delete: if isAdmin();
+    }
+
+    match /announcements/{id} {
+      // Public QR visitors may read only announcements explicitly intended for
+      // guests or the public. Firestore rejects unfiltered queries that could
+      // also return tenant-only announcements.
+      allow read: if canReadAnnouncement();
+      allow create, update: if isAdmin() && validAnnouncement();
+      allow delete: if isAdmin();
+    }
+
+    // Anonymous guests submit through submitGuestApplication (Admin SDK only).
+    // No client, including an authenticated tenant, can create or change an
+    // application directly. Admin clients may read the list/details; lifecycle
+    // writes are restricted to the role-checked callable Functions.
+    match /guestApplications/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Admin tenant management uses reservations to keep assigned beds in sync.
+    match /roomBedAssignments/{id} {
+      allow read: if isAdmin();
+      allow write: if false;
+    }
+
+    // Anonymous submission rate limits are server-owned. No client access is
+    // needed; callable Functions use the Admin SDK.
+  }
+}

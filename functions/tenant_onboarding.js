@@ -11,7 +11,11 @@ async function ensureTenantAuthAccount(auth, { email, displayName, uid }) {
       if ((existing.email || '').toLowerCase() !== normalizedEmail) {
         throw new Error('The reserved tenant account uses a different email.');
       }
-      return { user: existing, created: false };
+      const normalizedName = String(displayName || '').trim();
+      const user = normalizedName && existing.displayName !== normalizedName
+        ? await auth.updateUser(existing.uid, { displayName: normalizedName })
+        : existing;
+      return { user, created: false };
     } catch (error) {
       if (error.code !== 'auth/user-not-found') throw error;
     }

@@ -13,11 +13,22 @@ import '../core/services/cloudinary_service.dart';
 import '../core/services/db.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'staff_change_password_dialog.dart';
 import 'staff_dashboard_state.dart';
+import 'staff_notifications.dart';
 
 class StaffHome extends StatefulWidget {
   final AppUser user;
-  const StaffHome({super.key, required this.user});
+  final Future<List<Maintenance>>? jobsFuture;
+  final Future<Map<String, dynamic>>? profileFuture;
+  final Stream<List<Announcement>>? announcementsStream;
+  const StaffHome({
+    super.key,
+    required this.user,
+    this.jobsFuture,
+    this.profileFuture,
+    this.announcementsStream,
+  });
 
   @override
   State<StaffHome> createState() => _StaffHomeState();
@@ -27,24 +38,33 @@ class _StaffHomeState extends State<StaffHome> {
   Future<List<Maintenance>>? _assignedJobs;
   Future<Map<String, dynamic>>? _staffProfile;
   int _selectedDestination = 0;
+  String _workFilter = 'All';
 
   @override
   void initState() {
     super.initState();
     final staffId = widget.user.staffId;
     if (staffId != null && staffId.isNotEmpty) {
-      _assignedJobs = Db.myAssignedMaintenance();
-      _staffProfile = Db.myStaffProfile();
+      _assignedJobs = widget.jobsFuture ?? Db.myAssignedMaintenance();
+      _staffProfile = widget.profileFuture ?? Db.myStaffProfile();
     }
   }
 
   void _retryAssignments() {
     final staffId = widget.user.staffId;
     if (staffId == null || staffId.isEmpty) return;
-    setState(() => _assignedJobs = Db.myAssignedMaintenance());
+    setState(() => _assignedJobs = widget.jobsFuture ?? Db.myAssignedMaintenance());
   }
 
-  void _retryProfile() => setState(() => _staffProfile = Db.myStaffProfile());
+  void _retryProfile() => setState(
+      () => _staffProfile = widget.profileFuture ?? Db.myStaffProfile());
+
+  void _openMyWork([String filter = 'All']) {
+    setState(() {
+      _workFilter = filter;
+      _selectedDestination = 1;
+    });
+  }
 
   Future<void> _confirmSignOut() async {
     final shouldSignOut = await confirmDialog(
@@ -61,11 +81,17 @@ class _StaffHomeState extends State<StaffHome> {
             name: widget.user.firstName,
             stream: _assignedJobs!,
             onRetry: _retryAssignments,
-            onViewWork: () => setState(() => _selectedDestination = 1),
+            onViewWork: () => _openMyWork('All'),
+            onSelectFilter: _openMyWork,
+            announcementsStream: widget.announcementsStream,
           ),
-        1 =>
-          _AssignedWorkPage(stream: _assignedJobs!, onRetry: _retryAssignments),
-        2 => const _StaffAnnouncements(),
+        1 => _AssignedWorkPage(
+            stream: _assignedJobs!,
+            filter: _workFilter,
+            onFilterChanged: (filter) => setState(() => _workFilter = filter),
+            onRetry: _retryAssignments,
+          ),
+        2 => _StaffAnnouncements(stream: widget.announcementsStream),
         _ => _StaffProfilePage(
             profile: _staffProfile!,
             onRetry: _retryProfile,
@@ -83,21 +109,37 @@ class _StaffHomeState extends State<StaffHome> {
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: const Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Text('DormEase Staff',
-                style: TextStyle(fontWeight: FontWeight.w700)),
-            Text('Operations portal',
-                style: TextStyle(fontSize: 11, color: Colors.black54)),
+            DormEaseBrand(iconSize: 30),
+            SizedBox(width: 10),
+            _StaffBadge(),
           ],
         ),
         actions: [
-          IconButton(
-            tooltip: 'Notifications and announcements',
-            onPressed: () => setState(() => _selectedDestination = 2),
-            icon: const Icon(DormEaseIcons.notifications),
+          _StaffNotificationBell(
+            uid: widget.user.uid,
+            jobsFuture: _assignedJobs,
+            announcementsStream: widget.announcementsStream,
+            onOpen: () {
+              Navigator.push(
+                context,
+                MaterialPageRoute<void>(
+                  builder: (_) => StaffNotificationsScreen(
+                    uid: widget.user.uid,
+                    jobsFuture: _assignedJobs,
+                    onRetryJobs: _retryAssignments,
+                    announcementsStream: widget.announcementsStream,
+                    onNavigateTab: (tab) {
+                      if (mounted) {
+                        setState(() => _selectedDestination = tab);
+                      }
+                    },
+                  ),
+                ),
+              );
+            },
           ),
         ],
       ),
@@ -144,11 +186,15 @@ class _StaffOverview extends StatelessWidget {
   final String name;
   final Future<List<Maintenance>> stream;
   final VoidCallback onRetry, onViewWork;
+  final ValueChanged<String> onSelectFilter;
+  final Stream<List<Announcement>>? announcementsStream;
   const _StaffOverview({
     required this.name,
     required this.stream,
     required this.onRetry,
     required this.onViewWork,
+    required this.onSelectFilter,
+    this.announcementsStream,
   });
 
   @override
@@ -190,18 +236,29 @@ class _StaffOverview extends StatelessWidget {
                 );
               }
               final jobs = snapshot.data!;
-              final open = jobs.where((job) => job.status != 'resolved').length;
-              final progress =
-                  jobs.where((job) => job.status == 'in_progress').length;
-              final review = jobs
-                  .where((job) => job.status == 'pending_admin_verification')
+              final open = jobs
+                  .where((job) => staffMaintenanceGroup(job.status) == 'To start')
                   .length;
+              final progress = jobs
+                  .where(
+                      (job) => staffMaintenanceGroup(job.status) == 'In progress')
+                  .length;
+              final review = jobs
+                  .where(
+                      (job) => staffMaintenanceGroup(job.status) == 'For review')
+                  .length;
+              final completed = jobs
+                  .where(
+                      (job) => staffMaintenanceGroup(job.status) == 'Completed')
+                  .length;
+              final activeCount =
+                  jobs.where((job) => job.status != 'resolved').length;
               return Padding(
                 padding: const EdgeInsets.symmetric(horizontal: 16),
                 child: Column(children: [
                   LayoutBuilder(builder: (context, constraints) {
                     const gap = 8.0;
-                    final columns = constraints.maxWidth < 520 ? 2 : 3;
+                    final columns = constraints.maxWidth < 600 ? 2 : 4;
                     final cardWidth =
                         (constraints.maxWidth - gap * (columns - 1)) / columns;
                     return Wrap(
@@ -215,6 +272,7 @@ class _StaffOverview extends StatelessWidget {
                             value: open,
                             icon: Icons.assignment_outlined,
                             accent: const Color(0xFF9B4962),
+                            onTap: () => onSelectFilter('To start'),
                           ),
                         ),
                         SizedBox(
@@ -223,7 +281,8 @@ class _StaffOverview extends StatelessWidget {
                             label: 'In progress',
                             value: progress,
                             icon: Icons.handyman_outlined,
-                            accent: const Color(0xFFB77724),
+                            accent: const Color(0xFFD97706),
+                            onTap: () => onSelectFilter('In progress'),
                           ),
                         ),
                         SizedBox(
@@ -232,7 +291,18 @@ class _StaffOverview extends StatelessWidget {
                             label: 'For review',
                             value: review,
                             icon: Icons.fact_check_outlined,
-                            accent: const Color(0xFF3D7890),
+                            accent: const Color(0xFF0284C7),
+                            onTap: () => onSelectFilter('For review'),
+                          ),
+                        ),
+                        SizedBox(
+                          width: cardWidth,
+                          child: _MetricCard(
+                            label: 'Completed',
+                            value: completed,
+                            icon: Icons.check_circle_outline,
+                            accent: const Color(0xFF059669),
+                            onTap: () => onSelectFilter('Completed'),
                           ),
                         ),
                       ],
@@ -247,13 +317,14 @@ class _StaffOverview extends StatelessWidget {
                       label: const Text('View assigned maintenance'),
                     ),
                   ),
-                  if (open == 0) const _AssignmentsEmptyState(compact: true),
+                  if (activeCount == 0)
+                    const _AssignmentsEmptyState(compact: true),
                 ]),
               );
             },
           ),
           const SizedBox(height: 12),
-          const _StaffAnnouncements(limit: 1),
+          _StaffAnnouncements(limit: 1, stream: announcementsStream),
         ],
       );
 }
@@ -263,18 +334,28 @@ class _MetricCard extends StatelessWidget {
   final int value;
   final IconData icon;
   final Color accent;
+  final VoidCallback onTap;
   const _MetricCard({
     required this.label,
     required this.value,
     required this.icon,
     required this.accent,
+    required this.onTap,
   });
 
   @override
   Widget build(BuildContext context) => AppCard(
+        onTap: onTap,
         padding: const EdgeInsets.symmetric(vertical: 12, horizontal: 12),
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Icon(icon, size: 19, color: accent),
+          Row(
+            children: [
+              Icon(icon, size: 19, color: accent),
+              const Spacer(),
+              Icon(Icons.chevron_right_rounded,
+                  size: 16, color: accent.withValues(alpha: .75)),
+            ],
+          ),
           const SizedBox(height: 7),
           Text('$value',
               style: Theme.of(context).textTheme.headlineSmall?.copyWith(
@@ -292,30 +373,30 @@ class _MetricCard extends StatelessWidget {
       );
 }
 
-class _AssignedWorkPage extends StatefulWidget {
+class _AssignedWorkPage extends StatelessWidget {
   final Future<List<Maintenance>> stream;
+  final String filter;
+  final ValueChanged<String> onFilterChanged;
   final VoidCallback onRetry;
-  const _AssignedWorkPage({required this.stream, required this.onRetry});
-
-  @override
-  State<_AssignedWorkPage> createState() => _AssignedWorkPageState();
-}
-
-class _AssignedWorkPageState extends State<_AssignedWorkPage> {
-  String _filter = 'All';
+  const _AssignedWorkPage({
+    required this.stream,
+    required this.filter,
+    required this.onFilterChanged,
+    required this.onRetry,
+  });
 
   bool _matches(Maintenance job) =>
-      _filter == 'All' || staffMaintenanceGroup(job.status) == _filter;
+      filter == 'All' || staffMaintenanceGroup(job.status) == filter;
 
   @override
   Widget build(BuildContext context) => FutureBuilder<List<Maintenance>>(
-        future: widget.stream,
+        future: stream,
         builder: (context, snapshot) {
           if (snapshot.hasError) {
             _logAssignmentLoadFailure(snapshot.error!);
             return _AssignmentsErrorCard(
               message: staffAssignmentsErrorMessage(snapshot.error!),
-              onRetry: widget.onRetry,
+              onRetry: onRetry,
             );
           }
           if (!snapshot.hasData) {
@@ -339,7 +420,7 @@ class _AssignedWorkPageState extends State<_AssignedWorkPage> {
               Align(
                 alignment: Alignment.centerRight,
                 child: TextButton.icon(
-                  onPressed: widget.onRetry,
+                  onPressed: onRetry,
                   icon: const Icon(Icons.refresh),
                   label: const Text('Refresh assignments'),
                 ),
@@ -349,7 +430,7 @@ class _AssignedWorkPageState extends State<_AssignedWorkPage> {
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final filter in const [
+                  for (final option in const [
                     'All',
                     'To start',
                     'In progress',
@@ -357,9 +438,9 @@ class _AssignedWorkPageState extends State<_AssignedWorkPage> {
                     'Completed',
                   ])
                     ChoiceChip(
-                      label: Text(filter),
-                      selected: _filter == filter,
-                      onSelected: (_) => setState(() => _filter = filter),
+                      label: Text(option),
+                      selected: filter == option,
+                      onSelected: (_) => onFilterChanged(option),
                     ),
                 ],
               ),
@@ -377,7 +458,7 @@ class _AssignedWorkPageState extends State<_AssignedWorkPage> {
                   _JobCard(
                     key: ValueKey(job.id),
                     job: job,
-                    onRefresh: widget.onRetry,
+                    onRefresh: onRetry,
                   ),
                   const SizedBox(height: 10),
                 ],
@@ -514,6 +595,28 @@ class _StaffProfilePage extends StatelessWidget {
                     onPressed: onRetry,
                     icon: const Icon(Icons.refresh),
                     label: const Text('Refresh profile'),
+                  ),
+                  const SizedBox(height: 8),
+                  Card(
+                    elevation: 0,
+                    shape: RoundedRectangleBorder(
+                      borderRadius: BorderRadius.circular(14),
+                      side: const BorderSide(color: Color(0xFFECE6E8)),
+                    ),
+                    child: ListTile(
+                      leading: const CircleAvatar(
+                        backgroundColor: Color(0xFFF4E8EC),
+                        child: Icon(Icons.lock_outline, color: kMaroon),
+                      ),
+                      title: const Text('Change password',
+                          style: TextStyle(fontWeight: FontWeight.w700)),
+                      subtitle: const Text('Update your Staff account password'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => showDialog<void>(
+                        context: context,
+                        builder: (_) => const StaffChangePasswordDialog(),
+                      ),
+                    ),
                   ),
                   const SizedBox(height: 8),
                   Card(
@@ -715,7 +818,8 @@ class _AssignmentsErrorCard extends StatelessWidget {
 
 class _StaffAnnouncements extends StatefulWidget {
   final int? limit;
-  const _StaffAnnouncements({this.limit});
+  final Stream<List<Announcement>>? stream;
+  const _StaffAnnouncements({this.limit, this.stream});
 
   @override
   State<_StaffAnnouncements> createState() => _StaffAnnouncementsState();
@@ -727,10 +831,11 @@ class _StaffAnnouncementsState extends State<_StaffAnnouncements> {
   @override
   void initState() {
     super.initState();
-    _announcements = Db.publicAnnouncements();
+    _announcements = widget.stream ?? Db.publicAnnouncements();
   }
 
-  void _retry() => setState(() => _announcements = Db.publicAnnouncements());
+  void _retry() =>
+      setState(() => _announcements = widget.stream ?? Db.publicAnnouncements());
 
   @override
   Widget build(BuildContext context) => StreamBuilder<List<Announcement>>(
@@ -1425,4 +1530,79 @@ class _CompletionDialogState extends State<_CompletionDialog> {
           ),
         ],
       );
+}
+
+class _StaffNotificationBell extends StatelessWidget {
+  final String uid;
+  final Future<List<Maintenance>>? jobsFuture;
+  final Stream<List<Announcement>>? announcementsStream;
+  final VoidCallback onOpen;
+
+  const _StaffNotificationBell({
+    required this.uid,
+    required this.jobsFuture,
+    this.announcementsStream,
+    required this.onOpen,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final readStore = StaffNotificationReadStore.forUser(uid);
+    return FutureBuilder<List<Maintenance>>(
+      future: jobsFuture,
+      builder: (context, jSnap) {
+        return StreamBuilder<List<Announcement>>(
+          stream: announcementsStream ?? Db.publicAnnouncements(),
+          builder: (context, aSnap) {
+            final notices = buildStaffNotifications(
+              jobs: jSnap.data,
+              announcements: aSnap.data,
+            );
+            return AnimatedBuilder(
+              animation: readStore,
+              builder: (context, _) {
+                final unread = readStore.unreadCount(notices);
+                return IconButton(
+                  tooltip: 'Notifications',
+                  onPressed: onOpen,
+                  icon: Badge(
+                    isLabelVisible: unread > 0,
+                    label: Text(unread > 9 ? '9+' : '$unread'),
+                    child: const Icon(DormEaseIcons.notifications),
+                  ),
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+}
+
+
+/// Small "Staff" label badge shown next to the DormEase brand in the AppBar.
+class _StaffBadge extends StatelessWidget {
+  const _StaffBadge();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFFF1F2),
+        borderRadius: BorderRadius.circular(6),
+        border: Border.all(color: const Color(0xFFFFCDD2)),
+      ),
+      child: const Text(
+        'Staff',
+        style: TextStyle(
+          color: kMaroon,
+          fontSize: 11,
+          fontWeight: FontWeight.w700,
+          letterSpacing: 0.3,
+        ),
+      ),
+    );
+  }
 }

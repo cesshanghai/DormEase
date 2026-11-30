@@ -477,22 +477,12 @@ class _DashboardPageState extends State<DashboardPage> {
     ];
 
     // SingleChildScrollView (not ListView) so the activity section always exists for "View Activity" to scroll to.
-    return LayoutBuilder(builder: (context, viewport) {
-      final horizontalPadding = viewport.maxWidth < 600
-          ? 16.0
-          : viewport.maxWidth < 1000
-              ? 24.0
-              : 32.0;
-      return SingleChildScrollView(
-        child: Center(
-          child: ConstrainedBox(
-            constraints: const BoxConstraints(maxWidth: 1480),
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(
-                  horizontalPadding, 24, horizontalPadding, 32),
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.stretch,
-                children: [
+    final pageWidth = MediaQuery.sizeOf(context).width;
+    return SingleChildScrollView(
+      padding: EdgeInsets.all(pageWidth < 600 ? 16 : 24),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
                   _AdminHero(
                     onManageTenants: () => widget.onNavigate(2),
                     onViewActivity: _scrollToActivity,
@@ -631,11 +621,7 @@ class _DashboardPageState extends State<DashboardPage> {
                     ),
                 ],
               ),
-            ),
-          ),
-        ),
-      );
-    });
+    );
   }
 }
 
@@ -751,6 +737,7 @@ class _AdminHero extends StatelessWidget {
             if (!compact) ...[
               const SizedBox(width: 24),
               const _HeroBuildingMark(size: 92),
+              const SizedBox(width: 14),
             ],
           ],
         ),
@@ -767,13 +754,20 @@ class _HeroBuildingMark extends StatelessWidget {
   Widget build(BuildContext context) => Container(
         width: size,
         height: size,
+        padding: const EdgeInsets.all(3),
         decoration: BoxDecoration(
-          color: const Color(0x1FFFFFFF),
+          color: Colors.white,
           borderRadius: BorderRadius.circular(DmRadius.card),
-          border: Border.all(color: const Color(0x33FFFFFF)),
+          boxShadow: const [
+            BoxShadow(
+                color: Color(0x22000000), blurRadius: 10, offset: Offset(0, 3)),
+          ],
         ),
-        child: Icon(Icons.apartment_rounded,
-            size: size * .53, color: Colors.white),
+        child: Center(
+          child: DormEaseDMark(
+            size: size - 6,
+          ),
+        ),
       );
 }
 

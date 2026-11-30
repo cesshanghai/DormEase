@@ -20,6 +20,7 @@ import 'png_download_stub.dart'
 String roomPortalUrl(Room room) {
   final base = AppConfig.portalBaseUrlForMode(
     useEmulators: useFirebaseEmulators,
+    useFunctionsEmulator: useFirebaseFunctionsEmulator,
     webOrigin: kIsWeb ? Uri.base.origin : '',
   );
   return '$base/#/portal/room/${room.id}';

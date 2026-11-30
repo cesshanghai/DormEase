@@ -43,15 +43,42 @@ String _guestActionError(
     'deadline-exceeded' =>
       'The service is temporarily unavailable. Check your connection and retry.',
     // Do not surface opaque platform strings such as "internal [0]".
-    'internal' || 'unknown' =>
-      (error.message != null &&
-              error.message!.trim().isNotEmpty &&
-              !error.message!.toLowerCase().contains('internal'))
-          ? error.message!
-          : fallback,
+    'internal' || 'unknown' => (error.message != null &&
+            error.message!.trim().isNotEmpty &&
+            !error.message!.toLowerCase().contains('internal'))
+        ? error.message!
+        : fallback,
     _ => error.message ?? fallback,
   };
 }
+
+String _guestInvitationFailureMessage(String? reason) => switch (reason) {
+      'resend_api_key_rejected' =>
+        'Resend rejected its API key. Check the local Functions secret and restart the emulator.',
+      'resend_sender_not_authorized' =>
+        'Resend rejected the sender. Verify the sender address and its domain in Resend.',
+      'resend_rejected_message' ||
+      'provider_rejected_request' =>
+        'Resend rejected the invitation. Check the applicant email, assignment details, and confirmation URL.',
+      'resend_rate_limited' =>
+        'Resend is rate-limiting requests. Wait briefly before retrying.',
+      'provider_result_unconfirmed' =>
+        'Resend did not confirm the result. Check provider activity before retrying.',
+      'token_encryption_key_invalid' =>
+        'The confirmation token key is invalid. Check its format in the local Functions secret configuration.',
+      'confirmation_token_unavailable' =>
+        'The confirmation link could not be recovered safely. Admin review is required.',
+      'application_email_details_incomplete' ||
+      'assignment_details_incomplete' ||
+      'confirmation_url_invalid' =>
+        'The application invitation details are incomplete or invalid. Admin review is required.',
+      'application_not_eligible' =>
+        'This application is no longer eligible for a confirmation email.',
+      'provider_not_configured' =>
+        'Email service configuration is missing. No email was sent.',
+      _ =>
+        'The invitation request failed. Check the Functions Emulator log for a safe diagnostic code.',
+    };
 
 List<GuestApplication> filterGuestApplications(
   List<GuestApplication> applications, {
@@ -535,14 +562,7 @@ class _ApplicationCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final status = _guestStatusLabels[application.status] ?? 'Needs review';
-    final tone = switch (application.status) {
-      'converted' => kSuccess,
-      'pending' => kWarning,
-      'approved_awaiting_confirmation' => kInfo,
-      'confirmed_awaiting_move_in' || 'move_in_confirmed' => kMaroon,
-      'expired' => kTextSecondary,
-      _ => kError,
-    };
+    final tone = guestApplicationStatusTone(application.status);
     return Card(
       key: ValueKey('guest-application-${application.id}'),
       margin: const EdgeInsets.only(top: 12),
@@ -744,7 +764,8 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
   bool _actionBusy = false;
   bool _applicationApproved = false;
   String? _confirmationEmailStatus;
-  String? _fallbackConfirmationToken;
+  String? _confirmationEmailFailureReason;
+  bool _confirmationEmailTestOverrideUsed = false;
 
   Future<void> _runAction(Future<void> Function() action) async {
     if (_actionBusy) return;
@@ -827,24 +848,30 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
         bedspaceId: selection.bedspaceId,
         intendedMoveInDate: selection.intendedMoveInDate,
       );
-      final token = result['confirmationToken'];
-      if (token is! String || !context.mounted) return;
+      if (!context.mounted) return;
       final emailStatus = result['confirmationEmailStatus'];
       setState(() {
         _applicationApproved = true;
-        _fallbackConfirmationToken = token;
         _confirmationEmailStatus =
             emailStatus is String ? emailStatus : 'failed';
+        _confirmationEmailFailureReason = null;
+        _confirmationEmailTestOverrideUsed = result['testOverrideUsed'] == true;
       });
       toast(
           context,
           switch (_confirmationEmailStatus) {
+            'sent' when _confirmationEmailTestOverrideUsed =>
+              'TEST invitation accepted by the provider for the configured local test inbox. The applicant was not emailed.',
             'sent' =>
-              'Application approved. Confirmation email sent to ${application.email}.',
+              'Application approved. Invitation request accepted by the email provider for ${application.email}; inbox delivery is not confirmed.',
             'not_configured' =>
-              'Application approved, but confirmation email is not configured. No email was sent; use the fallback link.',
+              'Application approved, but the invitation email service is not configured. No email was sent.',
+            'disabled' =>
+              'Application approved. Local email delivery is disabled; no email was sent.',
+            'blocked' =>
+              'Application approved. Email was blocked because the applicant is not in the local test recipient allowlist.',
             _ =>
-              'Application approved, but the confirmation email could not be sent. Retry or use the fallback link.',
+              'Application approved, but the invitation email could not be sent. Retry sending the invitation.',
           });
     } on FirebaseFunctionsException catch (error) {
       if (context.mounted) {
@@ -861,38 +888,6 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
     }
   }
 
-  Future<void> _copyConfirmationLink(BuildContext context) async {
-    try {
-      final copiedCurrentLink = _fallbackConfirmationToken != null;
-      final token = _fallbackConfirmationToken ??
-          await Db.createGuestApplicationConfirmationLink(application.id);
-      final link =
-          '${Uri.base.origin}/#/portal/application-confirm?applicationId=${Uri.encodeQueryComponent(application.id)}&token=${Uri.encodeQueryComponent(token)}';
-      await Clipboard.setData(ClipboardData(text: link));
-      if (_fallbackConfirmationToken == null && mounted) {
-        setState(() => _fallbackConfirmationToken = token);
-      }
-      if (context.mounted) {
-        toast(
-            context,
-            copiedCurrentLink
-                ? 'Fallback confirmation link copied. No email was sent.'
-                : 'A replacement confirmation link was copied. The original deadline is unchanged; no email was sent.');
-      }
-    } on FirebaseFunctionsException catch (error) {
-      if (context.mounted) {
-        toast(
-            context,
-            _guestActionError(error,
-                fallback: 'Could not create a replacement confirmation link.'));
-      }
-    } catch (_) {
-      if (context.mounted) {
-        toast(context, 'Could not create a replacement link.');
-      }
-    }
-  }
-
   Future<void> _retryConfirmationEmail(BuildContext context,
       {bool resend = false}) async {
     try {
@@ -902,26 +897,36 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
       final status = result['status'] as String? ?? 'failed';
       if (!mounted) return;
       if (result['resendUnavailable'] == true) {
-        toast(context, 'Email service is not configured. No email was sent.');
+        toast(context,
+            'The resend could not be submitted from this environment. The previous provider status is unchanged.');
         return;
       }
       setState(() {
         _confirmationEmailStatus = status;
+        _confirmationEmailFailureReason = result['failureReason'] as String?;
+        _confirmationEmailTestOverrideUsed = result['testOverrideUsed'] == true;
       });
       toast(
           context,
           switch (status) {
-            'sent' => resend
-                ? 'Invitation resent to ${application.email}.'
-                : 'Confirmation email sent to ${application.email}.',
+            'sent' when _confirmationEmailTestOverrideUsed =>
+              'TEST invitation accepted by the provider for the configured local test inbox. The applicant was not emailed.',
+            'sent' =>
+              'Invitation request accepted by the email provider for ${application.email}; inbox delivery is not confirmed.',
             'pending' ||
             'sending' =>
               'Confirmation email is already being processed.',
             'not_configured' =>
               'Email service is not configured. No email was sent.',
+            'disabled' =>
+              'Local email delivery is disabled. No email was sent.',
+            'blocked' =>
+              'Email was blocked because the applicant is not in the local test recipient allowlist.',
             'expired' =>
               'The confirmation deadline has expired; no email was sent.',
-            _ => 'Invitation email could not be delivered.',
+            'failed' =>
+              _guestInvitationFailureMessage(_confirmationEmailFailureReason),
+            _ => 'The invitation email request failed. You can retry it.',
           });
     } on FirebaseFunctionsException catch (error) {
       if (context.mounted) {
@@ -980,14 +985,7 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
     final canConvert = status == 'confirmed_awaiting_move_in' ||
         (application.status == 'move_in_confirmed' &&
             application.conversionState == 'failed');
-    final statusTone = switch (status) {
-      'pending' => kWarning,
-      'approved_awaiting_confirmation' => kInfo,
-      'confirmed_awaiting_move_in' || 'move_in_confirmed' => kMaroon,
-      'converted' => kSuccess,
-      'expired' => kTextSecondary,
-      _ => kError,
-    };
+    final statusTone = guestApplicationStatusTone(status);
     return AlertDialog(
       title: Column(
         mainAxisSize: MainAxisSize.min,
@@ -1047,13 +1045,14 @@ class _ApplicationDetailsDialogState extends State<_ApplicationDetailsDialog> {
                 status: confirmationEmailStatus,
                 email: application.email,
                 sentAt: application.confirmationEmailSentAt,
+                failureMessage: _guestInvitationFailureMessage(
+                    _confirmationEmailFailureReason),
+                testOverrideUsed: _confirmationEmailTestOverrideUsed,
                 busy: _actionBusy,
                 onRetry: () =>
                     _runAction(() => _retryConfirmationEmail(context)),
                 onResend: () => _runAction(
                     () => _retryConfirmationEmail(context, resend: true)),
-                onCopyLink: () =>
-                    _runAction(() => _copyConfirmationLink(context)),
               ),
             ],
             const SizedBox(height: 16),
@@ -1658,6 +1657,15 @@ String _guestOnboardingLabel(String status) => switch (status) {
       'email_failed' => 'Setup email request failed — retry available',
       'complete' => 'Onboarding complete',
       _ => 'Onboarding status unavailable',
+    };
+
+Color guestApplicationStatusTone(String status) => switch (status) {
+      'converted' => kSuccess,
+      'pending' => kWarning,
+      'approved_awaiting_confirmation' => kMaroon,
+      'confirmed_awaiting_move_in' || 'move_in_confirmed' => kInfo,
+      'expired' => kTextSecondary,
+      _ => kError,
     };
 
 String _guestApplicationStatusText(String status) => switch (status) {

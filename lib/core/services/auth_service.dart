@@ -31,12 +31,19 @@ class AuthService {
         .update({'mustChangePassword': false});
   }
 
-  /// Settings page: confirm the current password, then set a new one.
+  /// Settings / Profile: confirm the current password via Firebase Auth
+  /// reauthentication, then update the password without signing out.
   static Future<void> changePasswordWithCurrent(
       String current, String next) async {
-    final user = _auth.currentUser!;
-    final cred =
-        EmailAuthProvider.credential(email: user.email!, password: current);
+    final user = _auth.currentUser;
+    final email = user?.email;
+    if (user == null || email == null || email.isEmpty) {
+      throw FirebaseAuthException(
+        code: 'requires-recent-login',
+        message: 'Please sign in again before changing your password.',
+      );
+    }
+    final cred = EmailAuthProvider.credential(email: email, password: current);
     await user.reauthenticateWithCredential(cred);
     await user.updatePassword(next);
   }

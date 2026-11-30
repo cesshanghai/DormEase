@@ -11,9 +11,53 @@ import 'portal/room_portal.dart';
 /// The same website also serves the public room pages opened from the room QR codes.
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await initializeDormEaseFirebase();
-  await configureFirebaseEmulators();
-  runApp(const AdminApp());
+  try {
+    await initializeDormEaseFirebase();
+    await configureFirebaseEmulators();
+    runApp(const AdminApp());
+  } catch (error) {
+    runApp(_StartupErrorApp(error: error));
+  }
+}
+
+class _StartupErrorApp extends StatelessWidget {
+  final Object error;
+  const _StartupErrorApp({required this.error});
+
+  @override
+  Widget build(BuildContext context) => MaterialApp(
+        title: 'DormEase',
+        debugShowCheckedModeBanner: false,
+        home: Scaffold(
+          body: Center(
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 480),
+              child: Padding(
+                padding: const EdgeInsets.all(24),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.error_outline,
+                        size: 42, color: Colors.red),
+                    const SizedBox(height: 12),
+                    const Text(
+                      'DormEase could not start',
+                      style:
+                          TextStyle(fontSize: 18, fontWeight: FontWeight.w600),
+                    ),
+                    const SizedBox(height: 8),
+                    Text(
+                      '$error',
+                      textAlign: TextAlign.center,
+                      style: const TextStyle(color: Colors.black54),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
 }
 
 class AdminApp extends StatelessWidget {
@@ -38,7 +82,8 @@ class AdminApp extends StatelessWidget {
   /// A plain link without the "#" (`https://site/portal/room/<id>`) works too.
   String _startRoute(String initialRoute) {
     final path = Uri.base.path;
-    return path.startsWith('/portal/') ? path : initialRoute;
+    if (!path.startsWith('/portal/')) return initialRoute;
+    return Uri.base.hasQuery ? '$path?${Uri.base.query}' : path;
   }
 
   @override

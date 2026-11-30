@@ -1008,6 +1008,7 @@ test('room callable validates create, duplicate, update, capacity, deletion and 
   const tenantEmail = `pending-${suffix}@example.test`;
   const createdAuth = await auth.getUser(tenantA);
   assert.equal(createdAuth.email, tenantEmail);
+  assert.equal(createdAuth.displayName, 'Pending Test');
   assert.equal(createdAuth.providerData.some((provider) => provider.providerId === 'password'), false);
   const initialUserProfile = (await db.doc(`users/${tenantA}`).get()).data();
   const initialTenantProfile = (await db.doc(`tenants/${tenantA}`).get()).data();
@@ -1015,8 +1016,10 @@ test('room callable validates create, duplicate, update, capacity, deletion and 
   assert.equal(initialUserProfile.onboardingStatus, 'pending');
   assert.equal(initialTenantProfile.onboardingStatus, 'pending');
 
+  await auth.updateUser(tenantA, { displayName: null });
   let onboarding = await callFunction('requestTenantOnboardingEmail', { tenantId: tenantA }, adminToken);
   assert.equal(onboarding.response.ok, true, JSON.stringify(onboarding.body));
+  assert.equal((await auth.getUser(tenantA)).displayName, 'Pending Test');
   const firstRequestId = onboarding.body.result.requestId;
   assert.ok(firstRequestId);
   assert.equal((await db.doc(`tenants/${tenantA}`).get()).data().status, 'pending');
@@ -1252,22 +1255,63 @@ test('Guest Application conversion provisions once and shares retryable email on
   }, adminToken);
   assert.equal(approval.response.ok, true, JSON.stringify(approval.body));
   assert.equal(approval.body.result.confirmationEmailStatus, 'not_configured');
-  const originalConfirmationToken = approval.body.result.confirmationToken;
-  assert.equal(typeof originalConfirmationToken, 'string');
+  assert.equal(approval.body.result.confirmationToken, undefined);
   assert.equal(approval.body.result.confirmationDeadlineMillis -
     (await db.doc(`guestApplications/${applicationId}`).get()).data().approvedAt.toMillis(), 7 * 24 * 60 * 60 * 1000);
-  const replacementLink = await callFunction('createGuestApplicationConfirmationLink', {
+  const hashBeforeCopy = (await db.doc(`guestApplications/${applicationId}`).get())
+    .data().confirmationTokenHash;
+  const fallbackLink = await callFunction('createGuestApplicationConfirmationLink', {
     applicationId,
   }, adminToken);
-  assert.equal(replacementLink.response.ok, true, JSON.stringify(replacementLink.body));
-  assert.equal(replacementLink.body.result.confirmationDeadlineMillis,
+  assert.equal(fallbackLink.response.ok, true, JSON.stringify(fallbackLink.body));
+  assert.equal(fallbackLink.body.result.confirmationDeadlineMillis,
     approval.body.result.confirmationDeadlineMillis);
-  const confirmationToken = replacementLink.body.result.confirmationToken;
+  const confirmationToken = fallbackLink.body.result.confirmationToken;
   const approvedApplicationRef = db.doc(`guestApplications/${applicationId}`);
-  const approvedApplication = (await approvedApplicationRef.get()).data();
+  let approvedApplication = (await approvedApplicationRef.get()).data();
   assert.equal(typeof approvedApplication.confirmationTokenHash, 'string');
-  assert.notEqual(approvedApplication.confirmationTokenHash, confirmationToken);
+  assert.equal(typeof confirmationToken, 'string');
+  if (fallbackLink.body.result.reusedExistingLink) {
+    assert.equal(approvedApplication.confirmationTokenHash, hashBeforeCopy);
+  } else {
+    assert.notEqual(approvedApplication.confirmationTokenHash, hashBeforeCopy);
+  }
+  assert.equal(fallbackLink.body.result.replacedExistingToken,
+    !fallbackLink.body.result.reusedExistingLink);
   assert.equal(approvedApplication.confirmationEmailStatus, 'not_configured');
+  const statusBeforeCopy = approvedApplication.confirmationEmailStatus;
+  const tokenHashBeforeSentCopy = approvedApplication.confirmationTokenHash;
+
+  // A previously sent link must never be invalidated just to copy a fallback.
+  const fakeSentAt = Timestamp.fromMillis(Date.now());
+  await approvedApplicationRef.update({
+    confirmationEmailStatus: 'sent',
+    confirmationEmailSentAt: fakeSentAt,
+  });
+  const copyAfterSent = await callFunction('createGuestApplicationConfirmationLink', {
+    applicationId,
+  }, adminToken);
+  approvedApplication = (await approvedApplicationRef.get()).data();
+  assert.equal(approvedApplication.confirmationEmailStatus, 'sent');
+  assert.equal(approvedApplication.confirmationEmailSentAt.toMillis(), fakeSentAt.toMillis());
+  if (copyAfterSent.response.ok) {
+    assert.equal(copyAfterSent.body.result.reusedExistingLink, true);
+    assert.equal(copyAfterSent.body.result.confirmationToken, confirmationToken);
+    const previousEmailLink = await callFunction('getGuestApplicationConfirmation', {
+      applicationId, token: confirmationToken,
+    });
+    assert.equal(previousEmailLink.response.ok, true, JSON.stringify(previousEmailLink.body));
+  } else {
+    expectCallableError(copyAfterSent, 'FAILED_PRECONDITION');
+    assert.equal(approvedApplication.confirmationTokenHash,
+      tokenHashBeforeSentCopy);
+  }
+  // Restore the emulator's non-delivery state before checking retry behavior.
+  await approvedApplicationRef.update({
+    confirmationEmailStatus: statusBeforeCopy,
+    confirmationEmailSentAt: FieldValue.delete(),
+  });
+  approvedApplication = (await approvedApplicationRef.get()).data();
   const unauthorizedEmailRetry = await callFunction(
     'retryGuestApplicationConfirmationEmail', { applicationId }, tenantToken);
   expectCallableError(unauthorizedEmailRetry, 'PERMISSION_DENIED');
@@ -1319,6 +1363,9 @@ test('Guest Application conversion provisions once and shares retryable email on
   assert.equal(confirmed.response.ok, true, JSON.stringify(confirmed.body));
   assert.equal((await db.doc(`bedspaces/${bedspaceId}`).get()).data().status, 'reserved');
   assert.equal((await db.doc(`guestApplications/${applicationId}`).get()).data().confirmedMoveInDate, applicantChosenMoveInDate);
+  expectCallableError(await callFunction('createGuestApplicationConfirmationLink', {
+    applicationId,
+  }, adminToken), 'FAILED_PRECONDITION');
   const repeatedConfirmation = await callFunction('confirmGuestApplication', {
     applicationId, token: confirmationToken, intendedMoveInDate: applicantChosenMoveInDate,
   });
@@ -1345,10 +1392,17 @@ test('Guest Application conversion provisions once and shares retryable email on
     intendedMoveInDate: manilaCalendarDate(Date.now()),
   }, adminToken);
   assert.equal(expiringApproval.response.ok, true, JSON.stringify(expiringApproval.body));
-  const expiringToken = expiringApproval.body.result.confirmationToken;
+  const expiringLink = await callFunction('createGuestApplicationConfirmationLink', {
+    applicationId: expiringApplicationId,
+  }, adminToken);
+  assert.equal(expiringLink.response.ok, true, JSON.stringify(expiringLink.body));
+  const expiringToken = expiringLink.body.result.confirmationToken;
   await db.doc(`guestApplications/${expiringApplicationId}`).update({
     confirmationDeadlineAt: Timestamp.fromMillis(Date.now() - 1),
   });
+  expectCallableError(await callFunction('createGuestApplicationConfirmationLink', {
+    applicationId: expiringApplicationId,
+  }, adminToken), 'FAILED_PRECONDITION');
   expectCallableError(await callFunction('getGuestApplicationConfirmation', {
     applicationId: expiringApplicationId, token: 'invalid-token',
   }), 'PERMISSION_DENIED');
@@ -1439,7 +1493,7 @@ test('Guest Application conversion provisions once and shares retryable email on
   assert.equal((await db.doc(`roomBedAssignments/${guestRoomId}_a`).get()).exists, true);
 });
 
-test('Staff profile and passwordless account provisioning are Admin-only and validated', async () => {
+test('Staff profile setup creates or safely links Auth accounts and is idempotent', async () => {
   const invalid = await callFunction('createStaffProfile', {
     fullName: 'Synthetic Invalid Staff', position: 'Caretaker',
     phone: '0912345678', hiredDate: new Date().toISOString(),
@@ -1471,21 +1525,37 @@ test('Staff profile and passwordless account provisioning are Admin-only and val
   }, true)).status, 403);
 
   const email = `staff-provision-${suffix}@example.test`;
+  expectCallableError(await callFunction('provisionStaffAccount', {
+    staffId: staffIdCreated, email,
+  }, tenantToken), 'PERMISSION_DENIED');
+  expectCallableError(await callFunction('provisionStaffAccount', {
+    staffId: staffIdCreated, email,
+  }), 'UNAUTHENTICATED');
   const provision = await callFunction('provisionStaffAccount', {
     staffId: staffIdCreated, email: ` ${email.toUpperCase()} `,
   }, adminToken);
   assert.equal(provision.response.ok, true, JSON.stringify(provision.body));
   const uid = provision.body.result.uid;
+  assert.equal(provision.body.result.accountCreated, true);
   createdAuthUids.add(uid);
   assert.equal(provision.body.result.email, email);
+  assert.equal(Object.hasOwn(provision.body.result, 'password'), false);
   const account = await auth.getUser(uid);
   assert.equal(account.email, email);
-  assert.equal(account.providerData.some((provider) => provider.providerId === 'password'), false);
+  assert.equal(account.displayName, 'Synthetic Provision Staff');
+  assert.equal(account.providerData.some((provider) => provider.providerId === 'password'), true);
   assert.deepEqual((await db.doc(`users/${uid}`).get()).data(), {
     username: email, fullName: 'Synthetic Provision Staff', role: 'staff',
-    staffId: staffIdCreated, onboardingStatus: 'pending',
+    staffId: staffIdCreated, mustChangePassword: false, onboardingStatus: 'complete',
   });
   assert.equal((await db.doc(`staff/${staffIdCreated}`).get()).data().authUid, uid);
+  const repeatedSetup = await callFunction('provisionStaffAccount', {
+    staffId: staffIdCreated, email,
+  }, adminToken);
+  assert.equal(repeatedSetup.response.ok, true, JSON.stringify(repeatedSetup.body));
+  assert.equal(repeatedSetup.body.result.uid, uid);
+  assert.equal(repeatedSetup.body.result.alreadyLinked, true);
+  assert.equal(repeatedSetup.body.result.accountCreated, false);
   const duplicateTenant = await callFunction('manageTenant', {
     action: 'create', fullName: 'Must Not Duplicate Staff', loginId: email,
     contactNumber: '', roomId: roomA, bedNumber: 'A', status: 'pending', moveInDate: null,
@@ -1515,8 +1585,13 @@ test('Staff profile and passwordless account provisioning are Admin-only and val
   assert.equal((await db.doc(`staff/${duplicateProvisionStaffId}`).get()).data().authUid,
     undefined);
 
-  expectCallableError(await callFunction('provisionStaffAccount', {
+  const repeatedProvision = await callFunction('provisionStaffAccount', {
     staffId: staffIdCreated, email,
+  }, adminToken);
+  assert.equal(repeatedProvision.response.ok, true, JSON.stringify(repeatedProvision.body));
+  assert.equal(repeatedProvision.body.result.uid, uid);
+  expectCallableError(await callFunction('provisionStaffAccount', {
+    staffId: staffIdCreated, email: `different-${suffix}@example.test`,
   }, adminToken), 'ALREADY_EXISTS');
 
   const passwordSetup = await setPasswordFromEmulatorEmail(email, 'StaffSetup-12345');
@@ -1563,13 +1638,44 @@ test('Staff profile and passwordless account provisioning are Admin-only and val
   }, adminToken);
   assert.equal(linkProfile.response.ok, true, JSON.stringify(linkProfile.body));
   createdStaffIds.add(linkProfile.body.result.staffId);
-  const linked = await callFunction('linkStaffAccount', {
+  const linked = await callFunction('provisionStaffAccount', {
     staffId: linkProfile.body.result.staffId, email: existingAuth.email,
   }, adminToken);
   assert.equal(linked.response.ok, true, JSON.stringify(linked.body));
+  assert.equal((await auth.getUser(existingAuth.localId)).displayName, 'Synthetic Link Staff');
   assert.equal((await db.doc(`users/${existingAuth.localId}`).get()).data().role, 'staff');
   assert.equal((await db.doc(`staff/${linkProfile.body.result.staffId}`).get()).data().authUid,
     existingAuth.localId);
+  await auth.updateUser(existingAuth.localId, { displayName: 'Stale Auth Name' });
+  const refreshLinkedName = await callFunction('linkStaffAccount', {
+    staffId: linkProfile.body.result.staffId, email: existingAuth.email,
+  }, adminToken);
+  assert.equal(refreshLinkedName.response.ok, true, JSON.stringify(refreshLinkedName.body));
+  assert.equal((await auth.getUser(existingAuth.localId)).displayName,
+    'Synthetic Link Staff');
+  // Mirrors the client order: the trusted profile name is synchronized before
+  // the Auth emulator generates the password-reset action email.
+  const linkedPasswordReset = await setPasswordFromEmulatorEmail(existingAuth.email);
+  assert.equal((await auth.verifyIdToken(linkedPasswordReset.idToken)).uid,
+    existingAuth.localId);
+  const existingSetup = await callFunction('provisionStaffAccount', {
+    staffId: linkProfile.body.result.staffId, email: existingAuth.email,
+  }, adminToken);
+  assert.equal(existingSetup.response.ok, true, JSON.stringify(existingSetup.body));
+  assert.equal(existingSetup.body.result.uid, existingAuth.localId);
+  assert.equal(existingSetup.body.result.accountCreated, false);
+  const reusedAuthProfile = await callFunction('createStaffProfile', {
+    fullName: 'Must Not Reuse Staff Auth', position: 'Caretaker',
+    phone: '09173334445', hiredDate: new Date().toISOString(),
+  }, adminToken);
+  assert.equal(reusedAuthProfile.response.ok, true,
+    JSON.stringify(reusedAuthProfile.body));
+  const reusedAuthStaffId = reusedAuthProfile.body.result.staffId;
+  createdStaffIds.add(reusedAuthStaffId);
+  const reusedAuth = await callFunction('provisionStaffAccount', {
+    staffId: reusedAuthStaffId, email: existingAuth.email,
+  }, adminToken);
+  expectCallableError(reusedAuth, 'ALREADY_EXISTS');
 
   const tenantEmail = (await auth.getUser(tenantUid)).email;
   const tenantRoleLinkProfile = await callFunction('createStaffProfile', {
@@ -1589,6 +1695,17 @@ test('Staff profile and passwordless account provisioning are Admin-only and val
   assert.equal((await db.doc(`tenants/${tenantUid}`).get()).exists, true);
   assert.equal((await db.doc(`staff/${tenantRoleLinkStaffId}`).get()).data().authUid,
     undefined);
+  const tenantSetup = await callFunction('provisionStaffAccount', {
+    staffId: tenantRoleLinkStaffId, email: tenantEmail,
+  }, adminToken);
+  expectCallableError(tenantSetup, 'ALREADY_EXISTS');
+  assert.equal(tenantSetup.body.error?.details, 'email-role-conflict');
+  const adminEmail = (await auth.getUser((await auth.verifyIdToken(adminToken)).uid)).email;
+  const adminSetup = await callFunction('provisionStaffAccount', {
+    staffId: tenantRoleLinkStaffId, email: adminEmail,
+  }, adminToken);
+  expectCallableError(adminSetup, 'ALREADY_EXISTS');
+  assert.equal(adminSetup.body.error?.details, 'email-role-conflict');
 
   const disabledAuth = await signUp(`staff-disabled-${suffix}@example.test`);
   await auth.updateUser(disabledAuth.localId, { disabled: true });
@@ -1605,6 +1722,10 @@ test('Staff profile and passwordless account provisioning are Admin-only and val
   expectCallableError(disabledLink, 'FAILED_PRECONDITION');
   assert.equal((await db.doc(`users/${disabledAuth.localId}`).get()).exists, false);
   assert.equal((await db.doc(`staff/${disabledStaffId}`).get()).data().authUid, undefined);
+  const disabledSetup = await callFunction('provisionStaffAccount', {
+    staffId: disabledStaffId, email: disabledAuth.email,
+  }, adminToken);
+  expectCallableError(disabledSetup, 'FAILED_PRECONDITION');
 });
 
 test('Staff profile updates preserve a missing legacy hire date when omitted', async () => {
@@ -2760,7 +2881,11 @@ test('scheduled guest expiration releases only unreferenced missed move-in claim
     intendedMoveInDate: today,
   }, adminToken);
   assert.equal(safeApproval.response.ok, true, JSON.stringify(safeApproval.body));
-  const safeToken = safeApproval.body.result.confirmationToken;
+  const safeLink = await callFunction('createGuestApplicationConfirmationLink', {
+    applicationId: safeApplicationId,
+  }, adminToken);
+  assert.equal(safeLink.response.ok, true, JSON.stringify(safeLink.body));
+  const safeToken = safeLink.body.result.confirmationToken;
   const safeConfirmed = await callFunction('confirmGuestApplication', {
     applicationId: safeApplicationId, token: safeToken, intendedMoveInDate: today,
   });
@@ -2782,9 +2907,13 @@ test('scheduled guest expiration releases only unreferenced missed move-in claim
     intendedMoveInDate: today,
   }, adminToken);
   assert.equal(heldApproval.response.ok, true, JSON.stringify(heldApproval.body));
+  const heldLink = await callFunction('createGuestApplicationConfirmationLink', {
+    applicationId: heldApplicationId,
+  }, adminToken);
+  assert.equal(heldLink.response.ok, true, JSON.stringify(heldLink.body));
   const heldConfirmed = await callFunction('confirmGuestApplication', {
     applicationId: heldApplicationId,
-    token: heldApproval.body.result.confirmationToken,
+    token: heldLink.body.result.confirmationToken,
     intendedMoveInDate: today,
   });
   assert.equal(heldConfirmed.response.ok, true, JSON.stringify(heldConfirmed.body));
@@ -2808,9 +2937,13 @@ test('scheduled guest expiration releases only unreferenced missed move-in claim
     intendedMoveInDate: today,
   }, adminToken);
   assert.equal(occupiedApproval.response.ok, true, JSON.stringify(occupiedApproval.body));
+  const occupiedLink = await callFunction('createGuestApplicationConfirmationLink', {
+    applicationId: occupiedApplicationId,
+  }, adminToken);
+  assert.equal(occupiedLink.response.ok, true, JSON.stringify(occupiedLink.body));
   const occupiedConfirmed = await callFunction('confirmGuestApplication', {
     applicationId: occupiedApplicationId,
-    token: occupiedApproval.body.result.confirmationToken,
+    token: occupiedLink.body.result.confirmationToken,
     intendedMoveInDate: today,
   });
   assert.equal(occupiedConfirmed.response.ok, true, JSON.stringify(occupiedConfirmed.body));

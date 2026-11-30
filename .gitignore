@@ -26,6 +26,7 @@ ios/Runner/GoogleService-Info.plist
 .env
 .env.*
 !.env.example
+functions/.secret.local
 
 # Node.js
 node_modules/
@@ -37,3 +38,14 @@ Thumbs.db
 
 # Kotlin / Gradle generated files
 .kotlin/
+
+# Generated local QA runtime data
+.qa-runtime-temp/
+
+# Generated local Firebase CLI session and QA emulator exports
+/.firebase-cli-demo-session-26500/
+/.qa-emulator-exports/
+
+# Generated per-run Firebase CLI config stores
+/.qa-runtime-appdata/config/configstore/*firebase-tools.json
+/.qa-runtime-config/configstore/*firebase-tools.json

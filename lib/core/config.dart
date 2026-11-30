@@ -7,17 +7,22 @@
 class AppConfig {
   /// The public web address of the DormEase website (Firebase Hosting).
   /// Room QR codes are built from it, so a phone can open them from anywhere.
-  /// No "/" at the end. Leave it empty only for local testing on your own PC
-  /// (a QR made with "localhost" cannot be opened by a phone).
-  static const String portalBaseUrl = 'https://dormease-1e968.web.app';
+  /// No "/" at the end. Can be overridden with --dart-define=PORTAL_BASE_URL=...
+  static const String portalBaseUrl = String.fromEnvironment(
+    'PORTAL_BASE_URL',
+    defaultValue: 'https://dormease-1e968.web.app',
+  );
 
-  /// In emulator mode room QR codes must stay on the Admin web origin rather
-  /// than silently sending QA users to the live portal.
+  /// In emulator or hybrid-Functions-emulator mode, room QR codes stay on the
+  /// active web origin rather than sending local QA users to the hosted URL.
   static String portalBaseUrlForMode({
     required bool useEmulators,
+    bool useFunctionsEmulator = false,
     required String webOrigin,
   }) =>
-      useEmulators ? webOrigin : portalBaseUrl;
+      (useEmulators || useFunctionsEmulator) && webOrigin.isNotEmpty
+          ? webOrigin
+          : portalBaseUrl;
 
   static const cloudName = 'dhhyy5czz';
   static const uploadPreset = 'dormease_unsigned';

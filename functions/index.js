@@ -1,12 +1,16 @@
 const { onCall, HttpsError } = require('firebase-functions/v2/https');
 const { onSchedule } = require('firebase-functions/v2/scheduler');
-const { defineSecret, defineString } = require('firebase-functions/params');
+const { defineBoolean, defineSecret, defineString } = require('firebase-functions/params');
 const { initializeApp } = require('firebase-admin/app');
 const { getAuth } = require('firebase-admin/auth');
 const { getFirestore, FieldPath, FieldValue, Timestamp } = require('firebase-admin/firestore');
 const crypto = require('crypto');
 const { isAdminProfile, isEnabledAuthAccount } = require('./authorization');
-const { staffAccessDenial } = require('./staff_access');
+const {
+  staffAccessDenial,
+  classifyStaffAuthLookupError,
+  validateStaffAccountLink,
+} = require('./staff_access');
 const {
   resolveTenantLifecycleTransition,
   resolveLegacyTenantStatusRepair,
@@ -58,6 +62,13 @@ const {
   encryptConfirmationToken,
   decryptConfirmationToken,
   sendWithResend,
+  resolveGuestEmailTransport,
+  isGuestEmailProviderConfigured,
+  sendWithGmailSmtp,
+  resolveGuestEmailEmulatorDelivery,
+  isApplicantReachableConfirmationBaseUrl,
+  canSafelyRecoverUnencryptedGuestConfirmationToken,
+  guestInvitationFailureReason,
 } = require('./guest_application_email');
 const {
   MAX_ROOM_BEDSPACES,
@@ -107,6 +118,8 @@ const resendApiKey = defineSecret('RESEND_API_KEY');
 const guestConfirmationTokenEncryptionKey = defineSecret('GUEST_CONFIRMATION_TOKEN_ENCRYPTION_KEY');
 const guestApplicationEmailFrom = defineString('GUEST_APPLICATION_EMAIL_FROM', { default: '' });
 const guestApplicationConfirmationBaseUrl = defineString('GUEST_APPLICATION_CONFIRMATION_BASE_URL', { default: '' });
+const enableGuestEmailDelivery = defineBoolean('ENABLE_GUEST_EMAIL_DELIVERY', { default: false });
+const guestEmailTestRecipientAllowlist = defineString('GUEST_EMAIL_TEST_RECIPIENT_ALLOWLIST', { default: '' });
 
 /**
  * Called by the admin website (Db.resetTenantPassword).
@@ -183,6 +196,17 @@ exports.requestTenantOnboardingEmail = onCall(async (request) => {
   }
   if ((authUser.email || '').toLowerCase() !== email) {
     throw new HttpsError('failed-precondition', 'The tenant account email does not match its profile.');
+  }
+  const tenantName = String(tenant.fullName || '').trim();
+  if (tenantName && authUser.displayName !== tenantName) {
+    try {
+      authUser = await getAuth().updateUser(tenantId, { displayName: tenantName });
+    } catch (error) {
+      console.warn('Tenant Auth display name sync failed.', {
+        tenantId, code: error?.code || 'unknown',
+      });
+      throw new HttpsError('unavailable', 'Could not prepare the tenant account name for its password email. Please retry.');
+    }
   }
   if (hasPassword(authUser)) {
     const appRef = tenant.applicationId
@@ -1037,8 +1061,15 @@ exports.verifyStaffPortalAccess = onCall(async (request) => {
 exports.linkStaffAccount = onCall(async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
   const db = await requireAdmin(request.auth.uid);
-  const staffId = text(request.data?.staffId, 'Staff', 150, true);
-  const email = normalizeEmail(text(request.data?.email, 'Email', 254, true));
+  const data = request.data || {};
+  if (Object.keys(data).some((key) => !['staffId', 'email'].includes(key))) {
+    throw new HttpsError('invalid-argument', 'Staff account link data is invalid.');
+  }
+  const staffId = text(data.staffId, 'Staff', 150, true);
+  if (!/^[A-Za-z0-9_-]+$/.test(staffId)) {
+    throw new HttpsError('invalid-argument', 'Staff identifier is invalid.');
+  }
+  const email = normalizeEmail(text(data.email, 'Email', 254, true));
   if (!email) {
     throw new HttpsError('invalid-argument', 'Enter a valid Staff account email.');
   }
@@ -1048,14 +1079,22 @@ exports.linkStaffAccount = onCall(async (request) => {
   if (staffSnap.data().status !== 'active') {
     throw new HttpsError('failed-precondition', 'Activate this Staff profile before linking a sign-in account.');
   }
+  if (staffSnap.data().deletionState === 'pending') {
+    throw new HttpsError('failed-precondition', 'This Staff account is being deleted. Retry deletion instead of editing or linking it.');
+  }
   let authUser;
   try {
     authUser = await getAuth().getUserByEmail(email);
   } catch (error) {
-    if (error.code === 'auth/user-not-found') {
-      throw new HttpsError('not-found', 'Create the Staff sign-in account before linking it.');
+    const mapped = classifyStaffAuthLookupError(error);
+    if (error?.code !== 'auth/user-not-found') {
+      console.warn('Staff Auth account lookup failed.', {
+        staffId,
+        code: error?.code || 'unknown',
+        mappedCode: mapped.code,
+      });
     }
-    throw new HttpsError('internal', 'Could not verify the Staff sign-in account.');
+    throw new HttpsError(mapped.code, mapped.message);
   }
   if (!isEnabledAuthAccount(authUser)) {
     throw new HttpsError(
@@ -1065,55 +1104,51 @@ exports.linkStaffAccount = onCall(async (request) => {
   }
   const uid = authUser.uid;
   const userRef = db.doc(`users/${uid}`);
-  await db.runTransaction(async (tx) => {
+  const linkResult = await db.runTransaction(async (tx) => {
     const tenantRef = db.doc(`tenants/${uid}`);
-    const [currentStaff, currentUser, tenantProfile] = await Promise.all([
-      tx.get(staffRef), tx.get(userRef), tx.get(tenantRef),
+    const [currentStaff, currentUser, tenantProfile, existingStaffByUid] = await Promise.all([
+      tx.get(staffRef),
+      tx.get(userRef),
+      tx.get(tenantRef),
+      tx.get(db.collection('staff').where('authUid', '==', uid)),
     ]);
-    if (!currentStaff.exists) throw new HttpsError('not-found', 'Staff record not found.');
-    if (currentStaff.data().status !== 'active') {
-      throw new HttpsError('failed-precondition', 'Activate this Staff profile before linking a sign-in account.');
-    }
-    if (currentStaff.data().deletionState === 'pending') {
-      throw new HttpsError('failed-precondition', 'This Staff account is being deleted. Retry deletion instead of editing or linking it.');
-    }
-    const existing = currentUser.exists ? currentUser.data() : null;
-    if (existing && existing.role !== 'staff') {
-      throw new HttpsError(
-        'already-exists',
-        'This email is already associated with another DormEase role. Tenant and Staff accounts must use separate email addresses.',
-        'email-role-conflict',
-      );
-    }
-    if (tenantProfile.exists) {
-      throw new HttpsError(
-        'already-exists',
-        'This email is already associated with another DormEase role. Tenant and Staff accounts must use separate email addresses.',
-        'email-role-conflict',
-      );
-    }
-    if (existing?.staffId && existing.staffId !== staffId) {
-      throw new HttpsError('already-exists', 'This account is already linked to another Staff record.');
-    }
-    if (currentStaff.data().authUid && currentStaff.data().authUid !== uid) {
-      throw new HttpsError('already-exists', 'This Staff record is already linked to another account.');
-    }
-    tx.set(userRef, {
-      username: email,
-      fullName: currentStaff.data().fullName,
-      role: 'staff',
+    const plan = validateStaffAccountLink({
       staffId,
-      mustChangePassword: existing?.mustChangePassword === true,
-      onboardingStatus: 'complete',
-    }, { merge: true });
-    tx.update(staffRef, { authUid: uid, accountEmail: email });
+      staff: currentStaff.exists ? currentStaff.data() : null,
+      uid,
+      email,
+      userProfile: currentUser.exists ? currentUser.data() : null,
+      tenantExists: tenantProfile.exists,
+      otherStaffIdsWithUid: existingStaffByUid.docs.map((doc) => doc.id),
+    });
+    if (plan.error) {
+      throw new HttpsError(plan.error.code, plan.error.message, plan.error.details);
+    }
+    if (!plan.alreadyLinked) {
+      tx.set(userRef, plan.userDocUpdate, { merge: true });
+      tx.update(staffRef, plan.staffDocUpdate);
+    }
+    return { alreadyLinked: plan.alreadyLinked };
   });
-  await logActivity(db, request, {
-    type: 'staff_account_linked', title: 'Staff sign-in account linked',
-    description: `A sign-in account was linked to Staff ${staffId}.`,
-    subjectType: 'staff', subjectId: staffId,
-  });
-  return { staffId, uid, email };
+  if (!linkResult.alreadyLinked) {
+    await logActivity(db, request, {
+      type: 'staff_account_linked', title: 'Staff sign-in account linked',
+      description: `A sign-in account was linked to Staff ${staffId}.`,
+      subjectType: 'staff', subjectId: staffId,
+    });
+  }
+  const staffName = String(staffSnap.data().fullName || '').trim();
+  if (staffName && authUser.displayName !== staffName) {
+    try {
+      await getAuth().updateUser(uid, { displayName: staffName });
+    } catch (error) {
+      console.warn('Staff Auth display name sync failed.', {
+        staffId, uid, code: error?.code || 'unknown',
+      });
+      throw new HttpsError('unavailable', 'The Staff account is linked, but its display name could not be updated. Retry account setup.');
+    }
+  }
+  return { staffId, uid, email, alreadyLinked: linkResult.alreadyLinked };
 });
 
 /** Admin creates a Staff profile without direct client Firestore writes. */
@@ -1144,7 +1179,7 @@ exports.createStaffProfile = onCall(async (request) => {
   return { staffId: staffRef.id };
 });
 
-/** Creates a passwordless Auth identity and links it to an existing Staff profile. */
+/** Creates or safely links a Staff Auth identity to an Admin-managed profile. */
 exports.provisionStaffAccount = onCall(async (request) => {
   if (!request.auth) throw new HttpsError('unauthenticated', 'Please sign in first.');
   const db = await requireAdmin(request.auth.uid);
@@ -1152,6 +1187,9 @@ exports.provisionStaffAccount = onCall(async (request) => {
     throw new HttpsError('invalid-argument', 'Staff account data is invalid.');
   }
   const staffId = text(request.data?.staffId, 'Staff', 150, true);
+  if (!/^[A-Za-z0-9_-]+$/.test(staffId)) {
+    throw new HttpsError('invalid-argument', 'Staff identifier is invalid.');
+  }
   const email = normalizeEmail(text(request.data?.email, 'Email', 254, true));
   if (!email) throw new HttpsError('invalid-argument', 'Enter a valid Staff account email.');
   const staffRef = db.doc(`staff/${staffId}`);
@@ -1160,49 +1198,112 @@ exports.provisionStaffAccount = onCall(async (request) => {
   if (staffSnap.data().status !== 'active' || staffSnap.data().deletionState === 'pending') {
     throw new HttpsError('failed-precondition', 'Only active Staff profiles can receive a sign-in account.');
   }
-  if (staffSnap.data().authUid) throw new HttpsError('already-exists', 'This Staff profile already has a linked sign-in account.');
+  if (staffSnap.data().authUid && staffSnap.data().accountEmail !== email) {
+    throw new HttpsError('already-exists', 'This Staff profile is already linked to another account.');
+  }
   let authUser;
+  let accountCreated = false;
   try {
-    authUser = await getAuth().createUser({ email, displayName: staffSnap.data().fullName });
+    authUser = await getAuth().getUserByEmail(email);
   } catch (error) {
-    if (error.code === 'auth/email-already-exists') {
-      throw new HttpsError(
-        'already-exists',
-        'This email is already associated with an existing DormEase account. Tenant and Staff accounts must use separate email addresses. If this is the intended existing Staff account, use Link compatible Staff account; Tenant and Admin accounts cannot be linked.',
-        'email-already-registered',
-      );
+    if (error?.code !== 'auth/user-not-found') {
+      const mapped = classifyStaffAuthLookupError(error);
+      console.warn('Staff Auth account lookup failed.', {
+        staffId, code: error?.code || 'unknown', mappedCode: mapped.code,
+      });
+      throw new HttpsError(mapped.code, mapped.message);
     }
-    throw new HttpsError('internal', 'Could not create the Staff sign-in account.');
+    try {
+      // Auth requires a password for email/password accounts. This random
+      // value is neither returned nor persisted; the Staff member replaces it
+      // through Firebase Auth's password setup email.
+      authUser = await getAuth().createUser({
+        email,
+        displayName: staffSnap.data().fullName,
+        password: crypto.randomBytes(32).toString('base64url'),
+      });
+      accountCreated = true;
+    } catch (createError) {
+      // A concurrent setup may have created this email after the lookup.
+      if (createError?.code === 'auth/email-already-exists') {
+        try {
+          authUser = await getAuth().getUserByEmail(email);
+        } catch (lookupError) {
+          const mapped = classifyStaffAuthLookupError(lookupError);
+          throw new HttpsError(mapped.code, mapped.message);
+        }
+      } else {
+        console.warn('Staff Auth account creation failed.', {
+          staffId, code: createError?.code || 'unknown',
+        });
+        throw new HttpsError('unavailable', 'Could not create the Staff sign-in account. Please try again.');
+      }
+    }
+  }
+  if (!isEnabledAuthAccount(authUser)) {
+    throw new HttpsError('failed-precondition',
+      'This Firebase account is disabled. Enable it or choose another account before linking.');
   }
   const userRef = db.doc(`users/${authUser.uid}`);
+  let linkResult;
   try {
-    await db.runTransaction(async (tx) => {
-      const [currentStaff, currentUser] = await Promise.all([tx.get(staffRef), tx.get(userRef)]);
-      if (!currentStaff.exists || currentStaff.data().status !== 'active' || currentStaff.data().authUid) {
-        throw new HttpsError('failed-precondition', 'Staff profile changed before account linking.');
-      }
-      if (currentUser.exists) throw new HttpsError('already-exists', 'This account already has a DormEase profile.');
-      tx.create(userRef, {
-        username: email, fullName: currentStaff.data().fullName,
-        role: 'staff', staffId, onboardingStatus: 'pending',
+    linkResult = await db.runTransaction(async (tx) => {
+      const [currentStaff, currentUser, tenantProfile, existingStaffByUid] = await Promise.all([
+        tx.get(staffRef),
+        tx.get(userRef),
+        tx.get(db.doc(`tenants/${authUser.uid}`)),
+        tx.get(db.collection('staff').where('authUid', '==', authUser.uid)),
+      ]);
+      const plan = validateStaffAccountLink({
+        staffId,
+        staff: currentStaff.exists ? currentStaff.data() : null,
+        uid: authUser.uid,
+        email,
+        userProfile: currentUser.exists ? currentUser.data() : null,
+        tenantExists: tenantProfile.exists,
+        otherStaffIdsWithUid: existingStaffByUid.docs.map((doc) => doc.id),
       });
-      tx.update(staffRef, { authUid: authUser.uid, accountEmail: email });
+      if (plan.error) {
+        throw new HttpsError(plan.error.code, plan.error.message, plan.error.details);
+      }
+      if (!plan.alreadyLinked) {
+        tx.set(userRef, plan.userDocUpdate, { merge: true });
+        tx.update(staffRef, plan.staffDocUpdate);
+      }
+      return { alreadyLinked: plan.alreadyLinked };
     });
   } catch (error) {
-    try {
-      await getAuth().deleteUser(authUser.uid);
-    } catch (cleanupError) {
-      console.error('Staff account compensation failed; retry cleanup for uid', authUser.uid, cleanupError);
-    }
     if (error instanceof HttpsError) throw error;
-    throw new HttpsError('internal', 'Could not link the new Staff account; retry after checking its status.');
+    console.error('Staff Auth account exists but profile linking failed.', {
+      staffId, uid: authUser.uid, code: error?.code || 'unknown',
+    });
+    // Keep an Auth account created above. A retry can find and link that same
+    // identity rather than creating a second one or invalidating its setup.
+    throw new HttpsError('unavailable', 'The Staff account exists, but its profile could not be linked. Please retry setup.');
   }
-  await logActivity(db, request, {
-    type: 'staff_account_created', title: 'Staff sign-in account created',
-    description: `A sign-in account was created for Staff ${staffId}.`,
-    subjectType: 'staff', subjectId: staffId,
-  });
-  return { staffId, uid: authUser.uid, email };
+  if (!linkResult.alreadyLinked) {
+    await logActivity(db, request, {
+      type: 'staff_account_created', title: 'Staff sign-in account set up',
+      description: `A sign-in account was linked to Staff ${staffId}.`,
+      subjectType: 'staff', subjectId: staffId,
+    });
+  }
+  const staffName = String(staffSnap.data().fullName || '').trim();
+  if (staffName && authUser.displayName !== staffName) {
+    try {
+      await getAuth().updateUser(authUser.uid, { displayName: staffName });
+    } catch (error) {
+      console.warn('Staff Auth display name sync failed.', {
+        staffId, uid: authUser.uid, code: error?.code || 'unknown',
+      });
+      throw new HttpsError('unavailable', 'The Staff account is linked, but its display name could not be updated. Retry account setup.');
+    }
+  }
+  return {
+    staffId, uid: authUser.uid, email,
+    alreadyLinked: linkResult.alreadyLinked,
+    accountCreated,
+  };
 });
 
 /** Returns only work assigned to the authenticated, active Staff profile. */
@@ -4241,23 +4342,52 @@ exports.refreshGuestApplicationExpiry = onCall(async (request) => {
 
 async function sendGuestApplicationInvitation(db, applicationId, token, { resend = false } = {}) {
   const applicationRef = db.doc(`guestApplications/${applicationId}`);
+  let failureStage = 'configuration';
+  const preparationError = (error, stage, message) => {
+    failureStage = stage;
+    const reason = guestInvitationFailureReason(error);
+    console.warn('Guest confirmation invitation preparation failed.', {
+      stage,
+      reason,
+    });
+    const wrapped = new HttpsError('failed-precondition', message);
+    wrapped.guestEmailFailureReason = reason;
+    return wrapped;
+  };
   const nowMillis = Date.now();
   const apiKey = resendApiKey.value();
   const from = guestApplicationEmailFrom.value().trim();
   const baseUrl = guestApplicationConfirmationBaseUrl.value().trim().replace(/\/$/, '');
-  let validBaseUrl = false;
-  try {
-    const parsedBase = new URL(baseUrl);
-    validBaseUrl = parsedBase.protocol === 'https:' ||
-        (process.env.FUNCTIONS_EMULATOR === 'true' && parsedBase.protocol === 'http:' &&
-         ['localhost', '127.0.0.1'].includes(parsedBase.hostname));
-  } catch (_) {
-    validBaseUrl = false;
-  }
   const runningInEmulator = process.env.FUNCTIONS_EMULATOR === 'true';
-  const deliveryConfigured = !runningInEmulator &&
-      typeof apiKey === 'string' && apiKey.trim() && from && validBaseUrl;
+  const emailTransport = resolveGuestEmailTransport({
+    runningInEmulator,
+    localTransport: process.env.GUEST_EMAIL_LOCAL_TRANSPORT,
+  });
+  const gmailUser = runningInEmulator
+    ? (process.env.GMAIL_SMTP_USER || '').trim()
+    : '';
+  const gmailAppPassword = runningInEmulator
+    ? (process.env.GMAIL_SMTP_APP_PASSWORD || '').trim()
+    : '';
+  const testRecipientOverride = runningInEmulator
+    ? (process.env.GUEST_EMAIL_TEST_RECIPIENT_OVERRIDE || '').trim()
+    : '';
+  const allowDirectApplicant = runningInEmulator &&
+    emailTransport === 'gmail_smtp' &&
+    String(process.env.GUEST_EMAIL_ALLOW_DIRECT_APPLICANT || '').trim().toLowerCase() === 'true';
+  const allowLanDemoBaseUrl = runningInEmulator &&
+    String(process.env.GUEST_EMAIL_ALLOW_LAN_DEMO_BASE_URL || '').trim().toLowerCase() === 'true';
+  const providerConfigured = isGuestEmailProviderConfigured({
+    transport: emailTransport,
+    baseUrl,
+    resendApiKey: apiKey,
+    resendFrom: from,
+    gmailUser,
+    gmailAppPassword,
+    allowLanDemoBaseUrl,
+  });
   const result = await runAdminTransaction(db, async (tx) => {
+      failureStage = 'application_validation';
       const snapshot = await tx.get(applicationRef);
       if (!snapshot.exists) throw new HttpsError('not-found', 'Application not found.');
       const application = snapshot.data();
@@ -4268,10 +4398,19 @@ async function sendGuestApplicationInvitation(db, applicationId, token, { resend
       if (!Number.isSafeInteger(deadline) || isConfirmationDeadlineExpired(deadline, nowMillis)) {
         return { status: 'expired' };
       }
+      const emulatorDecision = resolveGuestEmailEmulatorDelivery({
+        runningInEmulator,
+        enabled: enableGuestEmailDelivery.value(),
+        recipient: application.email,
+        allowlist: guestEmailTestRecipientAllowlist.value(),
+        overrideRecipient: testRecipientOverride,
+        transport: emailTransport,
+        allowDirectApplicant,
+      });
       if (application.confirmationEmailStatus === 'sent' && !resend) {
         return { status: 'sent' };
       }
-      if (application.confirmationEmailStatus === 'sent' && resend && !deliveryConfigured) {
+      if (application.confirmationEmailStatus === 'sent' && resend && !providerConfigured) {
         return { status: 'sent', resendUnavailable: true };
       }
       const lockUntil = application.confirmationEmailLeaseUntil?.toMillis?.();
@@ -4281,7 +4420,7 @@ async function sendGuestApplicationInvitation(db, applicationId, token, { resend
       }
       const attemptCount = Number.isSafeInteger(application.confirmationEmailAttemptCount)
         ? application.confirmationEmailAttemptCount + 1 : 1;
-      if (!deliveryConfigured) {
+      if (!providerConfigured) {
         tx.update(applicationRef, {
           confirmationEmailStatus: 'not_configured',
           confirmationEmailAttemptCount: attemptCount,
@@ -4292,11 +4431,25 @@ async function sendGuestApplicationInvitation(db, applicationId, token, { resend
         });
         return { status: 'not_configured' };
       }
+      if (!emulatorDecision.allowed) {
+        tx.update(applicationRef, {
+          confirmationEmailStatus: emulatorDecision.status,
+          confirmationEmailAttemptCount: attemptCount,
+          confirmationEmailLastAttemptAt: FieldValue.serverTimestamp(),
+          confirmationEmailFailureCode: emulatorDecision.status === 'blocked'
+            ? 'recipient_not_allowlisted' : 'emulator_delivery_disabled',
+          confirmationEmailAttemptId: FieldValue.delete(),
+          confirmationEmailLeaseUntil: FieldValue.delete(),
+        });
+        return { status: emulatorDecision.status };
+      }
+      failureStage = 'token_recovery';
       const encryptionSecret = guestConfirmationTokenEncryptionKey.value();
-      const emailToken = token || decryptConfirmationToken(
+      let emailToken = token || decryptConfirmationToken(
         application.confirmationTokenCiphertext,
         encryptionSecret,
       );
+      let recoveredCiphertext = null;
       if (!token && !encryptionSecret) {
         tx.update(applicationRef, {
           confirmationEmailStatus: 'not_configured',
@@ -4308,8 +4461,35 @@ async function sendGuestApplicationInvitation(db, applicationId, token, { resend
         });
         return { status: 'not_configured' };
       }
+      if (!token && !emailToken) {
+        if (!canSafelyRecoverUnencryptedGuestConfirmationToken(application)) {
+          const error = new HttpsError(
+            'failed-precondition',
+            'The existing confirmation link cannot be safely recovered because delivery may already have occurred.',
+          );
+          error.guestEmailFailureReason = 'confirmation_token_unavailable';
+          throw error;
+        }
+        // Earlier approvals may have been made while token encryption was not
+        // configured. Rotate only when the stored token cannot be recovered
+        // and this application's email state proves that no invitation was sent.
+        emailToken = createConfirmationToken();
+        try {
+          recoveredCiphertext = encryptConfirmationToken(emailToken, encryptionSecret);
+        } catch (error) {
+          throw preparationError(
+            error,
+            'token_recovery',
+            'The confirmation token could not be prepared. Check the local token-encryption configuration.',
+          );
+        }
+      }
       if (!confirmationTokenMatches(emailToken, application.confirmationTokenHash)) {
-        throw new HttpsError('failed-precondition', 'The confirmation link is unavailable. Copy a replacement link before retrying email.');
+        if (!recoveredCiphertext) {
+          const error = new HttpsError('failed-precondition', 'The confirmation link is unavailable.');
+          error.guestEmailFailureReason = 'confirmation_token_unavailable';
+          throw error;
+        }
       }
       // Reuse an expired in-flight attempt ID so Resend idempotency protects
       // against a provider acceptance followed by a function crash.
@@ -4320,6 +4500,13 @@ async function sendGuestApplicationInvitation(db, applicationId, token, { resend
             typeof application.confirmationEmailAttemptId === 'string'
         ? application.confirmationEmailAttemptId : crypto.randomUUID();
       tx.update(applicationRef, {
+        ...(recoveredCiphertext
+          ? {
+            confirmationTokenHash: hashConfirmationToken(emailToken),
+            confirmationTokenCiphertext: recoveredCiphertext,
+            confirmationLinkRotatedAt: FieldValue.serverTimestamp(),
+          }
+          : {}),
         confirmationEmailStatus: 'sending',
         confirmationEmailAttemptCount: attemptCount,
         confirmationEmailLastAttemptAt: FieldValue.serverTimestamp(),
@@ -4328,42 +4515,83 @@ async function sendGuestApplicationInvitation(db, applicationId, token, { resend
         confirmationEmailFailureCode: FieldValue.delete(),
       });
       const confirmationUrl = `${baseUrl}/#/portal/application-confirm?applicationId=${encodeURIComponent(applicationId)}&token=${encodeURIComponent(emailToken)}`;
-      const payload = buildGuestApplicationConfirmationEmail({
-        email: application.email,
-        applicantName: application.fullName,
-        applicantFirstName: application.firstName,
-        roomNumber: application.assignedRoomNumber,
-        bunkNumber: application.assignedBunkNumber ?? application.assignedBedNumber,
-        position: application.assignedPosition,
-        confirmationDeadlineMillis: deadline,
-        confirmationUrl,
-      });
+      failureStage = 'payload_construction';
+      let payload;
+      try {
+        payload = buildGuestApplicationConfirmationEmail({
+          email: emulatorDecision.recipient,
+          applicantName: application.fullName,
+          applicantFirstName: application.firstName,
+          roomNumber: application.assignedRoomNumber,
+          bunkNumber: application.assignedBunkNumber ?? application.assignedBedNumber,
+          position: application.assignedPosition,
+          confirmationDeadlineMillis: deadline,
+          confirmationUrl,
+          testMode: emulatorDecision.overrideUsed === true,
+          testApplicationId: emulatorDecision.overrideUsed === true
+            ? applicationId : undefined,
+          allowLanDemoBaseUrl,
+        });
+      } catch (error) {
+        throw preparationError(
+          error,
+          'payload_construction',
+          'The saved application or assignment details are incomplete, so the invitation could not be prepared.',
+        );
+      }
       return {
         status: 'send',
         payload,
         attemptId,
         attemptCount,
+        testOverrideUsed: emulatorDecision.overrideUsed === true,
+        originalRecipientRedirected:
+          emulatorDecision.originalRecipientRedirected === true,
       };
     }, 'Could not prepare the applicant confirmation email. Please retry.');
 
   if (result.status !== 'send') return result;
 
+  if (result.testOverrideUsed && result.originalRecipientRedirected) {
+    console.info('Guest invitation recipient redirected to local test override. No recipient, applicant, or token data logged.', {
+      originalRecipientRedirected: true,
+      testOverrideUsed: true,
+    });
+  }
+
   let deliveryStatus = 'sent';
   let failureCode = null;
+  let safeFailureReason = null;
+  failureStage = 'provider_request';
   try {
-    await sendWithResend({
-      apiKey: resendApiKey.value(),
-      from: guestApplicationEmailFrom.value().trim(),
-      message: result.payload,
-      idempotencyKey: `guest-application-${applicationId}-${result.attemptId}`,
-    });
+    if (emailTransport === 'gmail_smtp') {
+      await sendWithGmailSmtp({
+        user: gmailUser,
+        appPassword: gmailAppPassword,
+        message: result.payload,
+      });
+    } else {
+      await sendWithResend({
+        apiKey: resendApiKey.value(),
+        from: guestApplicationEmailFrom.value().trim(),
+        message: result.payload,
+        idempotencyKey: `guest-application-${applicationId}-${result.attemptId}`,
+      });
+    }
   } catch (error) {
     deliveryStatus = error.code === 'email-provider-not-configured'
       ? 'not_configured' : 'failed';
-    failureCode = deliveryStatus === 'not_configured'
-      ? 'provider_not_configured'
-      : error.code === 'email-delivery-unknown'
-        ? 'delivery_unknown' : 'delivery_failed';
+    safeFailureReason = guestInvitationFailureReason(error);
+    failureCode = error.code === 'email-delivery-unknown'
+      ? 'delivery_unknown'
+      : error.code === 'email-provider-not-configured'
+        ? 'provider_not_configured' : 'delivery_failed';
+    console.warn('Guest confirmation invitation failed.', {
+      stage: failureStage,
+      reason: safeFailureReason,
+      providerStatus: Number.isInteger(error.providerStatus)
+        ? error.providerStatus : undefined,
+    });
   }
   await db.runTransaction(async (tx) => {
     const current = await tx.get(applicationRef);
@@ -4372,12 +4600,16 @@ async function sendGuestApplicationInvitation(db, applicationId, token, { resend
       confirmationEmailStatus: deliveryStatus,
       confirmationEmailSentAt: deliveryStatus === 'sent' ? FieldValue.serverTimestamp() : FieldValue.delete(),
       confirmationEmailFailureCode: failureCode || FieldValue.delete(),
-      confirmationEmailAttemptId: failureCode === 'delivery_unknown'
+      confirmationEmailAttemptId: failureCode === 'provider_result_unconfirmed'
         ? result.attemptId : FieldValue.delete(),
       confirmationEmailLeaseUntil: FieldValue.delete(),
     });
   });
-  return { status: deliveryStatus };
+  return {
+    status: deliveryStatus,
+    failureReason: safeFailureReason,
+    testOverrideUsed: result.testOverrideUsed === true,
+  };
 }
 
 /** Admin-only approval atomically claims one persistent bedspace and starts the seven-day clock. */
@@ -4548,7 +4780,11 @@ exports.approveGuestApplication = onCall({
     });
     email = { status: error.code === 'email-provider-not-configured' ? 'not_configured' : 'failed' };
   }
-  return { ...result, confirmationToken: token, confirmationEmailStatus: email.status };
+  return {
+    ...result,
+    confirmationEmailStatus: email.status,
+    testOverrideUsed: email.testOverrideUsed === true,
+  };
 });
 
 /** Admin retry resends the same hashed-token invitation without changing the deadline or token. */
@@ -4577,22 +4813,41 @@ exports.retryGuestApplicationConfirmationEmail = onCall({
       undefined,
       { resend: data.resend === true },
     );
-    return { status: result.status, resendUnavailable: result.resendUnavailable === true };
+    return {
+      status: result.status,
+      failureReason: result.failureReason,
+      testOverrideUsed: result.testOverrideUsed === true,
+      resendUnavailable: result.resendUnavailable === true,
+    };
   } catch (error) {
+    const failureReason = guestInvitationFailureReason(error);
     await markGuestApplicationInvitationFailed(
       db,
       applicationId,
-      error.code === 'email-provider-not-configured' ? 'provider_not_configured' : 'delivery_failed',
+      error.code === 'email-provider-not-configured'
+        ? 'provider_not_configured'
+        : error.code === 'email-delivery-unknown'
+          ? 'delivery_unknown'
+          : 'delivery_failed',
     );
     console.warn('Guest application invitation retry failed.', {
-      applicationId,
-      code: error.code || 'delivery_failed',
+      stage: error.guestEmailFailureReason
+        ? 'token_or_message_preparation'
+        : error.providerStatus != null
+          ? 'provider_request'
+          : 'retry_validation_or_preparation',
+      reason: failureReason,
+      providerStatus: Number.isInteger(error.providerStatus)
+        ? error.providerStatus : undefined,
     });
-    return { status: error.code === 'email-provider-not-configured' ? 'not_configured' : 'failed' };
+    return {
+      status: error.code === 'email-provider-not-configured' ? 'not_configured' : 'failed',
+      failureReason,
+    };
   }
 });
 
-/** Rotates a lost link without changing its original approval time or deadline. */
+/** Reuses a recoverable invitation token; only rotates when no prior delivery could use it. */
 exports.createGuestApplicationConfirmationLink = onCall({
   secrets: [guestConfirmationTokenEncryptionKey],
 }, async (request) => {
@@ -4604,17 +4859,6 @@ exports.createGuestApplicationConfirmationLink = onCall({
   const applicationId = text(request.data?.applicationId, 'Application', 150, true);
   if (!/^[A-Za-z0-9_-]+$/.test(applicationId)) {
     throw new HttpsError('invalid-argument', 'Application identifier is invalid.');
-  }
-  const token = createConfirmationToken();
-  const tokenHash = hashConfirmationToken(token);
-  let tokenCiphertext = null;
-  try {
-    tokenCiphertext = encryptConfirmationToken(
-      token,
-      guestConfirmationTokenEncryptionKey.value(),
-    );
-  } catch (_) {
-    // Link copying remains available when retry-email encryption is unconfigured.
   }
   const applicationRef = db.doc(`guestApplications/${applicationId}`);
   await expireGuestApplicationIfDue(db, applicationId);
@@ -4640,19 +4884,57 @@ exports.createGuestApplicationConfirmationLink = onCall({
         bedspaceSnap.data().status !== 'pending_application') {
       throw new HttpsError('failed-precondition', 'The bedspace claim is no longer valid; Admin review is required.');
     }
+    const encryptionKey = guestConfirmationTokenEncryptionKey.value();
+    const recoveredToken = decryptConfirmationToken(
+      application.confirmationTokenCiphertext,
+      encryptionKey,
+    );
+    if (recoveredToken && confirmationTokenMatches(
+      recoveredToken,
+      application.confirmationTokenHash,
+    )) {
+      return {
+        confirmationDeadlineMillis: deadline,
+        confirmationToken: recoveredToken,
+        reusedExistingLink: true,
+        replacedExistingToken: false,
+      };
+    }
+
+    // A sent or ambiguously delivered message may already contain the current
+    // token. Never invalidate that applicant link just to satisfy a copy action.
+    const deliveryMayHaveOccurred = application.confirmationEmailStatus === 'sent' ||
+      application.confirmationEmailFailureCode === 'delivery_unknown' ||
+      application.confirmationEmailStatus === 'sending';
+    if (deliveryMayHaveOccurred) {
+      throw new HttpsError(
+        'failed-precondition',
+        'The active confirmation link cannot be recovered safely. Resend the invitation or contact support; no replacement was created.',
+      );
+    }
+
+    const token = createConfirmationToken();
+    const tokenHash = hashConfirmationToken(token);
+    let tokenCiphertext = null;
+    try {
+      tokenCiphertext = encryptConfirmationToken(token, encryptionKey);
+    } catch (_) {
+      // Emergency link copying remains available when retry encryption is not configured.
+    }
     tx.update(applicationRef, {
       confirmationTokenHash: tokenHash,
       confirmationTokenCiphertext: tokenCiphertext,
-      confirmationEmailStatus: tokenCiphertext ? 'pending' : 'not_configured',
-      confirmationEmailSentAt: FieldValue.delete(),
-      confirmationEmailFailureCode: tokenCiphertext
-        ? FieldValue.delete() : 'token_retry_not_configured',
       confirmationLinkRotatedAt: FieldValue.serverTimestamp(),
       confirmationLinkRotatedBy: request.auth.uid,
     });
-    return { confirmationDeadlineMillis: deadline };
+    return {
+      confirmationDeadlineMillis: deadline,
+      confirmationToken: token,
+      reusedExistingLink: false,
+      replacedExistingToken: true,
+    };
   }, 'Could not create the confirmation link. Please retry.');
-  return { ...result, confirmationToken: token };
+  return result;
 });
 
 /** Public bearer-link lookup returns only room and confirmation status fields. */

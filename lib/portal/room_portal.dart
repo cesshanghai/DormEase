@@ -6,6 +6,7 @@ import 'package:intl/intl.dart';
 
 import '../core/models.dart';
 import '../core/public_room.dart';
+import '../core/widgets.dart';
 import '../guest/guest_application_screen.dart';
 import '../guest/guest_application_confirmation_screen.dart';
 
@@ -31,12 +32,28 @@ Route<dynamic>? portalRoute(RouteSettings settings) {
   } else if (path.length == 2 &&
       path[0] == 'portal' &&
       path[1] == 'application-confirm') {
-    final applicationId = uri?.queryParameters['applicationId'];
-    final token = uri?.queryParameters['token'];
-    if (applicationId != null && token != null) {
+    final applicationId = uri?.queryParameters['applicationId']?.trim();
+    final token = uri?.queryParameters['token']?.trim();
+    if (applicationId != null &&
+        applicationId.isNotEmpty &&
+        token != null &&
+        token.isNotEmpty) {
       page = GuestApplicationConfirmationScreen(
         applicationId: applicationId,
         token: token,
+      );
+    } else {
+      page = Scaffold(
+        appBar: AppBar(title: const Text('Application confirmation')),
+        body: const Center(
+          child: Padding(
+            padding: EdgeInsets.all(24),
+            child: Text(
+              'This confirmation link is invalid or incomplete. Please open the original link from your approval email.',
+              textAlign: TextAlign.center,
+            ),
+          ),
+        ),
       );
     }
   } else if (path.length == 3 && path[0] == 'portal' && path[1] == 'room') {
@@ -70,13 +87,15 @@ Route<dynamic>? portalRoute(RouteSettings settings) {
 
 class RoomPortalPage extends StatelessWidget {
   final String roomId;
-  const RoomPortalPage({super.key, required this.roomId});
+  final Future<PublicRoom> Function(String roomId)? loadRoom;
+  const RoomPortalPage({super.key, required this.roomId, this.loadRoom});
 
   @override
   Widget build(BuildContext context) {
     return _PortalShell(
       child: _RoomLoader(
         roomId: roomId,
+        loadRoom: loadRoom,
         builder: (context, room) => _RoomDetails(room: room, qrEntry: true),
       ),
     );
@@ -85,13 +104,15 @@ class RoomPortalPage extends StatelessWidget {
 
 class RoomInfoPage extends StatelessWidget {
   final String roomId;
-  const RoomInfoPage({super.key, required this.roomId});
+  final Future<PublicRoom> Function(String roomId)? loadRoom;
+  const RoomInfoPage({super.key, required this.roomId, this.loadRoom});
 
   @override
   Widget build(BuildContext context) {
     return _PortalShell(
       child: _RoomLoader(
         roomId: roomId,
+        loadRoom: loadRoom,
         builder: (context, room) => _RoomDetails(room: room),
       ),
     );
@@ -950,8 +971,13 @@ class PortalAnnouncementsPage extends StatelessWidget {
 /// Loads one room live. Shows a message when it does not exist.
 class _RoomLoader extends StatefulWidget {
   final String roomId;
+  final Future<PublicRoom> Function(String roomId)? loadRoom;
   final Widget Function(BuildContext context, PublicRoom room) builder;
-  const _RoomLoader({required this.roomId, required this.builder});
+  const _RoomLoader({
+    required this.roomId,
+    this.loadRoom,
+    required this.builder,
+  });
 
   @override
   State<_RoomLoader> createState() => _RoomLoaderState();
@@ -972,7 +998,8 @@ class _RoomLoaderState extends State<_RoomLoader> {
     if (oldWidget.roomId != widget.roomId) _room = _loadRoom();
   }
 
-  Future<PublicRoom> _loadRoom() => PublicRoomService.details(widget.roomId);
+  Future<PublicRoom> _loadRoom() =>
+      (widget.loadRoom ?? PublicRoomService.details)(widget.roomId);
 
   @override
   Widget build(BuildContext context) {
@@ -980,8 +1007,10 @@ class _RoomLoaderState extends State<_RoomLoader> {
       future: _room,
       builder: (context, snap) {
         if (snap.hasError) {
-          if (snap.error is FirebaseFunctionsException &&
-              (snap.error as FirebaseFunctionsException).code == 'not-found') {
+          final error = snap.error;
+          if (error is FirebaseFunctionsException &&
+              (error.code == 'not-found' ||
+                  error.code == 'failed-precondition')) {
             return Column(
               mainAxisSize: MainAxisSize.min,
               children: [
@@ -1069,24 +1098,10 @@ class _PortalShell extends StatelessWidget {
                     Container(
                       color: const Color(0x99FFF1F2),
                       padding: const EdgeInsets.symmetric(
-                          horizontal: 20, vertical: 16),
-                      child: Row(
+                          horizontal: 20, vertical: 14),
+                      child: const Row(
                         children: [
-                          Container(
-                            width: 28,
-                            height: 28,
-                            decoration: BoxDecoration(
-                                color: _kMaroon,
-                                borderRadius: BorderRadius.circular(7)),
-                            child: const Icon(Icons.apartment_outlined,
-                                size: 16, color: Colors.white),
-                          ),
-                          const SizedBox(width: 8),
-                          const Text('DormEase',
-                              style: TextStyle(
-                                  color: _kMaroon,
-                                  fontWeight: FontWeight.w700,
-                                  fontSize: 16)),
+                          DormEaseBrand(iconSize: 28),
                         ],
                       ),
                     ),

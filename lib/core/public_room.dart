@@ -196,9 +196,34 @@ class PublicRoomService {
   }
 
   static Future<PublicRoom> details(String roomId) async {
-    final response = await FirebaseFunctions.instance
-        .httpsCallable('getPublicRoomDetails')
-        .call<Map<Object?, Object?>>({'roomId': roomId});
-    return PublicRoom.fromMap(_asStringMap(response.data));
+    try {
+      final response = await FirebaseFunctions.instance
+          .httpsCallable('getPublicRoomDetails')
+          .call<Map<Object?, Object?>>({'roomId': roomId});
+      return PublicRoom.fromMap(_asStringMap(response.data));
+    } on FirebaseFunctionsException catch (error) {
+      if (kDebugMode) {
+        final projectId = Firebase.app().options.projectId;
+        final functionsProjectId =
+            FirebaseFunctions.instance.app.options.projectId;
+        debugPrint(
+          'Public room details callable failed: code=${error.code}; '
+          'message=${_safeCallableDiagnosticMessage(error.message)}; '
+          'firebaseProject=$projectId; functionsProject=$functionsProjectId; '
+          'region=us-central1; '
+          'route=${firebaseFunctionsEndpointForDiagnostics()}; '
+          'USE_FIREBASE_EMULATORS=$useFirebaseEmulators; '
+          'USE_FIREBASE_FUNCTIONS_EMULATOR=$useFirebaseFunctionsEmulator.',
+        );
+      }
+      rethrow;
+    } catch (error, stackTrace) {
+      if (kDebugMode) {
+        debugPrint(
+            'Public room details response parsing failed (${error.runtimeType}).');
+        debugPrintStack(stackTrace: stackTrace);
+      }
+      rethrow;
+    }
   }
 }

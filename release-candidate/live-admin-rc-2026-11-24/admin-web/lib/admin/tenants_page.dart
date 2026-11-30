@@ -1,0 +1,2056 @@
+import 'dart:async';
+import 'dart:math' show max, min;
+import 'package:cloud_functions/cloud_functions.dart';
+import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/material.dart';
+import 'package:intl/intl.dart';
+import 'package:pdf/pdf.dart';
+import 'package:pdf/widgets.dart' as pw;
+import 'package:printing/printing.dart';
+
+import '../core/models.dart';
+import '../core/input_validation.dart';
+import '../core/room_bed_integrity.dart';
+import '../core/services/db.dart';
+import '../core/services/tenant_onboarding_service.dart';
+import '../core/services/psgc_service.dart';
+import '../core/theme.dart';
+import '../core/widgets.dart';
+import 'admin_widgets.dart';
+
+const _kRelationships = [
+  'Mother',
+  'Father',
+  'Guardian',
+  'Sibling',
+  'Spouse',
+  'Relative',
+  'Friend',
+  'Other'
+];
+const _kStatuses = [
+  'active',
+  'pending',
+  'temporary_away',
+  'moved_out',
+  'inactive'
+];
+const _kCreateStatuses = ['active', 'pending'];
+const _kPink = Color(0xFFFFF1F2);
+const _kLine = Color(0xFFE5E5E5);
+const _kGradient = LinearGradient(colors: [Color(0xFFB5395B), kMaroon]);
+
+String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
+
+String _onboardingLabel(String status) => switch (status) {
+      'pending' => 'Setup email not initiated',
+      'email_requested' => 'Setup email request pending',
+      'email_sent' => 'Setup email request submitted; delivery unconfirmed',
+      'email_failed' => 'Setup email request failed — retry available',
+      'complete' => 'Onboarding complete',
+      _ => 'Onboarding status unavailable',
+    };
+
+String _operationError(Object error, String fallback) {
+  if (error is FirebaseFunctionsException && error.message != null) {
+    return error.message!;
+  }
+  if (error is StateError) return error.message;
+  return fallback;
+}
+
+class TenantsPage extends StatefulWidget {
+  const TenantsPage({super.key});
+
+  @override
+  State<TenantsPage> createState() => _TenantsPageState();
+}
+
+class _TenantsPageState extends State<TenantsPage> {
+  final Map<String, String> _reportedStreamErrors = {};
+  static const _pageSize = 8;
+
+  final _search = TextEditingController();
+  String _roomFilter = 'all';
+  String _statusFilter = 'all';
+  int _page = 0;
+  String? _flash;
+  Timer? _flashTimer;
+
+  void _reportStreamError(
+      String streamName, Object? error, StackTrace? stackTrace) {
+    if (!kDebugMode || error == null) return;
+    final details = '$error\n$stackTrace';
+    if (_reportedStreamErrors[streamName] == details) return;
+    _reportedStreamErrors[streamName] = details;
+    debugPrint('$streamName STREAM ERROR: $error');
+    if (stackTrace != null) debugPrintStack(stackTrace: stackTrace);
+  }
+
+  @override
+  void dispose() {
+    _flashTimer?.cancel();
+    _search.dispose();
+    super.dispose();
+  }
+
+  void _showFlash(String message) {
+    _flashTimer?.cancel();
+    setState(() => _flash = message);
+    _flashTimer = Timer(const Duration(seconds: 6), () {
+      if (mounted) setState(() => _flash = null);
+    });
+  }
+
+  Future<void> _openForm(
+      List<Room> rooms, List<Tenant> tenants, List<BedReservation> reservations,
+      {Tenant? existing}) async {
+    if (rooms.isEmpty) {
+      toast(context, 'Add a room first.');
+      return;
+    }
+    final saved = await showDialog<_Saved>(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => _TenantDialog(
+        rooms: rooms,
+        tenants: tenants,
+        reservations: reservations,
+        existing: existing,
+      ),
+    );
+    if (saved == null || !mounted) return;
+    if (saved.created && saved.tenantId != null) {
+      final sent = await _sendTenantOnboardingEmail(saved.tenantId!,
+          showFeedback: false);
+      _showFlash(sent
+          ? 'Tenant created. Password setup email request submitted; delivery is not confirmed.'
+          : 'Tenant created, but the password setup email request failed. Retry it from the tenant menu.');
+    } else {
+      _showFlash('Tenant updated.');
+    }
+  }
+
+  Future<bool> _sendTenantOnboardingEmail(String tenantId,
+      {bool showFeedback = true}) async {
+    try {
+      final status = await TenantOnboardingService.initiateEmail(tenantId);
+      if (status == 'complete') {
+        if (showFeedback && mounted) {
+          toast(context, 'Tenant onboarding is already complete.');
+        }
+        return true;
+      }
+      if (showFeedback && mounted) {
+        toast(context,
+            'Password setup email request submitted; delivery is not confirmed.');
+      }
+      return true;
+    } catch (_) {
+      if (showFeedback && mounted) {
+        toast(context,
+            'Could not submit the password setup email request. You can retry from the tenant menu.');
+      }
+      return false;
+    }
+  }
+
+  Future<void> _delete(Tenant t) async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (_) => _RemoveTenantDialog(tenant: t),
+    );
+    if (ok != true) return;
+    try {
+      final accountRemoved = await Db.deleteTenant(t.id);
+      if (!mounted) return;
+      _showFlash(accountRemoved
+          ? 'Tenant deleted.'
+          : "Tenant records were removed, but their sign-in could not be removed. Contact an administrator.");
+    } catch (error) {
+      if (mounted) {
+        toast(context, _operationError(error, 'Could not delete the tenant.'));
+      }
+    }
+  }
+
+  Future<void> _transitionLifecycle(Tenant tenant, String action) async {
+    final isMoveOut = action == 'move_out';
+    if ((action == 'activate' || action == 'return_to_active') &&
+        tenant.moveInDate == null) {
+      _showFlash(
+          'Record the official move-in date before making this tenant Active.');
+      return;
+    }
+    final title = switch (action) {
+      'temporary_away' => 'Mark Temporary Away?',
+      'return_to_active' => 'Return to Active?',
+      'activate' => 'Activate Tenant?',
+      _ => 'Process Official Move-Out?',
+    };
+    final message = switch (action) {
+      'temporary_away' =>
+        'The tenant will be marked temporarily away. Their room, bed, and reservation will remain unchanged.',
+      'return_to_active' =>
+        'The tenant will return to Active using their existing reserved bed.',
+      'activate' =>
+        'The Pending tenant will become Active. Their existing bed reservation will be retained.',
+      _ =>
+        'This officially marks ${tenant.fullName} as moved out and releases their bed reservation. This is different from temporary leave. Their tenant and payment history will be preserved.',
+    };
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: Text(message),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(context, false),
+            child: const Text('Cancel'),
+          ),
+          FilledButton(
+            style: isMoveOut
+                ? FilledButton.styleFrom(backgroundColor: Colors.red.shade700)
+                : null,
+            onPressed: () => Navigator.pop(context, true),
+            child: Text(isMoveOut ? 'Process Move-Out' : 'Continue'),
+          ),
+        ],
+      ),
+    );
+    if (confirmed != true) return;
+    try {
+      await Db.transitionTenantLifecycle(tenantId: tenant.id, action: action);
+      if (mounted) {
+        _showFlash(switch (action) {
+          'temporary_away' =>
+            'Tenant marked Temporary Away; bed remains reserved.',
+          'return_to_active' => 'Tenant returned to Active.',
+          'activate' => 'Tenant activated.',
+          _ => 'Official move-out processed; bed reservation released.',
+        });
+      }
+    } catch (error) {
+      if (mounted) {
+        toast(
+            context,
+            _operationError(error,
+                'Could not update tenant status. Check the tenant assignment and try again.'));
+      }
+    }
+  }
+
+  Future<void> _repairLegacyStatus(Tenant tenant) async {
+    String? targetStatus;
+    final selected = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Review tenant lifecycle status'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text('${tenant.fullName} has an unrecognized saved status.'),
+              const SizedBox(height: 8),
+              const Text(
+                'Choose the status that matches the tenant’s recorded move-in. '
+                'The server will verify the existing room, bed reservation, '
+                'and move-in date. Only lifecycle status and its audit event '
+                'will change; other profile and assignment fields are preserved.',
+              ),
+              const SizedBox(height: 8),
+              RadioListTile<String>(
+                contentPadding: EdgeInsets.zero,
+                value: 'pending',
+                groupValue: targetStatus,
+                title: const Text('Pending — move-in not confirmed'),
+                onChanged: (value) => setDialogState(() => targetStatus = value),
+              ),
+              if (tenant.moveInDate != null)
+                RadioListTile<String>(
+                  contentPadding: EdgeInsets.zero,
+                  value: 'active',
+                  groupValue: targetStatus,
+                  title: const Text('Active — official move-in recorded'),
+                  onChanged: (value) => setDialogState(() => targetStatus = value),
+                ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Cancel'),
+            ),
+            FilledButton(
+              onPressed: targetStatus == null
+                  ? null
+                  : () => Navigator.pop(dialogContext, targetStatus),
+              child: const Text('Review and repair'),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null) return;
+    try {
+      final status = await Db.repairLegacyTenantStatus(
+        tenantId: tenant.id,
+        targetStatus: selected,
+      );
+      if (mounted) _showFlash('Tenant status repaired to ${_cap(status)}.');
+    } catch (error) {
+      if (mounted) {
+        toast(context, _operationError(
+          error,
+          'Could not repair this tenant status. Verify the saved assignment and try again.',
+        ));
+      }
+    }
+  }
+
+  /// Prints (or saves as PDF) the tenants currently shown, filters included.
+  Future<void> _print(List<Tenant> list) async {
+    final df = DateFormat('MMM d, y');
+    final doc = pw.Document();
+    doc.addPage(pw.MultiPage(
+      pageFormat: PdfPageFormat.a4.landscape,
+      margin: const pw.EdgeInsets.all(28),
+      header: (_) => pw.Padding(
+        padding: const pw.EdgeInsets.only(bottom: 12),
+        child: pw.Text('DormEase - Tenants (${df.format(DateTime.now())})',
+            style: pw.TextStyle(fontSize: 16, fontWeight: pw.FontWeight.bold)),
+      ),
+      build: (_) => [
+        pw.TableHelper.fromTextArray(
+          headerStyle:
+              pw.TextStyle(fontSize: 9, fontWeight: pw.FontWeight.bold),
+          cellStyle: const pw.TextStyle(fontSize: 9),
+          headers: [
+            'Full name',
+            'Room',
+            'Contact number',
+            'Address',
+            'Emergency contact',
+            'Status'
+          ],
+          data: [
+            for (final t in list)
+              [
+                t.fullName,
+                (t.roomNumber ?? '').isEmpty
+                    ? '-'
+                    : '${t.roomNumber}${(t.bedNumber ?? '').isEmpty ? '' : ' - Bed ${t.bedNumber}'}',
+                t.contactNumber ?? '-',
+                t.addressLine.isEmpty ? t.address : t.addressLine,
+                t.emergencyName.isEmpty
+                    ? '-'
+                    : '${t.emergencyName} (${t.emergencyRelationship})\n${t.emergencyNumber}',
+                _cap(t.status.replaceAll('_', ' ')),
+              ],
+          ],
+        ),
+      ],
+    ));
+    await Printing.layoutPdf(
+        name: 'DormEase tenants', onLayout: (_) => doc.save());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return StreamBuilder<List<Tenant>>(
+      stream: Db.tenants(),
+      builder: (context, tSnap) {
+        return StreamBuilder<List<Room>>(
+          stream: Db.rooms(),
+          builder: (context, rSnap) {
+            return StreamBuilder<List<BedReservation>>(
+              stream: Db.bedReservations(),
+              builder: (context, bSnap) {
+                _reportStreamError(
+                    'Db.tenants()', tSnap.error, tSnap.stackTrace);
+                _reportStreamError('Db.rooms()', rSnap.error, rSnap.stackTrace);
+                _reportStreamError(
+                    'Db.bedReservations()', bSnap.error, bSnap.stackTrace);
+                if (tSnap.hasError || rSnap.hasError || bSnap.hasError) {
+                  final streamName = tSnap.hasError
+                      ? 'Db.tenants()'
+                      : rSnap.hasError
+                          ? 'Db.rooms()'
+                          : 'Db.bedReservations()';
+                  final error = tSnap.hasError
+                      ? tSnap.error
+                      : rSnap.hasError
+                          ? rSnap.error
+                          : bSnap.error;
+                  return Center(
+                      child: Text(kDebugMode
+                          ? 'Could not load tenants ($streamName): $error'
+                          : 'Could not load tenants.'));
+                }
+                if (!tSnap.hasData || !rSnap.hasData || !bSnap.hasData) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+                final tenants = tSnap.data!;
+                final rooms = rSnap.data!;
+                final reservations = bSnap.data!;
+
+                // ---- stats
+                final capacity = rooms.fold<int>(0, (s, r) => s + r.capacity);
+                final active =
+                    tenants.where((t) => t.status == 'active').length;
+                final pending =
+                    tenants.where((t) => t.status == 'pending').length;
+                final available = rooms.fold<int>(
+                    0,
+                    (sum, room) =>
+                        sum +
+                        availableBedLabels(
+                          room: room,
+                          tenants: tenants,
+                          reservations: reservations,
+                        ).length);
+                final rate =
+                    capacity == 0 ? 0 : (active / capacity * 100).round();
+
+                // ---- filter + page
+                final q = _search.text.trim().toLowerCase();
+                final filtered = tenants.where((t) {
+                  if (_roomFilter != 'all' && t.roomId != _roomFilter) {
+                    return false;
+                  }
+                  if (_statusFilter != 'all' && t.status != _statusFilter) {
+                    return false;
+                  }
+                  if (q.isEmpty) return true;
+                  return t.fullName.toLowerCase().contains(q) ||
+                      t.username.toLowerCase().contains(q) ||
+                      (t.roomNumber ?? '').toLowerCase().contains(q);
+                }).toList();
+                final pages = max(1, (filtered.length / _pageSize).ceil());
+                final page = min(_page, pages - 1);
+                final slice =
+                    filtered.skip(page * _pageSize).take(_pageSize).toList();
+
+                return ListView(
+                  padding: const EdgeInsets.all(24),
+                  children: [
+                    if (_flash != null)
+                      _FlashBanner(_flash!,
+                          onClose: () => setState(() => _flash = null)),
+                    PageHero(
+                      eyebrow: 'Tenant inventory',
+                      title: 'Tenants Management',
+                      subtitle:
+                          'Manage boarder accounts, room placements, and emergency contacts.',
+                      action: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          OutlinedButton.icon(
+                            style: OutlinedButton.styleFrom(
+                              foregroundColor: Colors.white,
+                              backgroundColor: const Color(0x26FFFFFF),
+                              side: const BorderSide(color: Color(0xB3FFFFFF)),
+                              minimumSize: const Size(0, 44),
+                            ),
+                            onPressed: () {
+                              if (filtered.isEmpty) {
+                                toast(context, 'No tenants to print.');
+                              } else {
+                                _print(filtered);
+                              }
+                            },
+                            icon: const Icon(Icons.print_outlined, size: 18),
+                            label: const Text('Print'),
+                          ),
+                          const SizedBox(width: 10),
+                          HeroButton(
+                            label: 'Add Tenant',
+                            icon: Icons.add,
+                            onPressed: () =>
+                                _openForm(rooms, tenants, reservations),
+                          ),
+                        ],
+                      ),
+                    ),
+                    _StatRow(stats: [
+                      _StatData(
+                          'Total capacity',
+                          '$capacity Beds',
+                          '${rooms.length} room(s) configured in Rooms',
+                          Icons.bed_outlined),
+                      _StatData('Active tenants', '$active',
+                          '$rate% occupancy rate', Icons.group_outlined),
+                      _StatData(
+                          'Pending move-in',
+                          '$pending',
+                          'Awaiting orientation',
+                          Icons.assignment_turned_in_outlined),
+                      _StatData('Available slots', '$available',
+                          'Ready for assignment', Icons.meeting_room_outlined),
+                    ]),
+                    const SizedBox(height: 20),
+                    _filters(rooms, active),
+                    const SizedBox(height: 16),
+                    _table(slice, filtered.length, page, pages, rooms, tenants,
+                        reservations),
+                  ],
+                );
+              },
+            );
+          },
+        );
+      },
+    );
+  }
+
+  Widget _filters(List<Room> rooms, int activeCount) {
+    final roomValue =
+        _roomFilter == 'all' || rooms.any((r) => r.id == _roomFilter)
+            ? _roomFilter
+            : 'all';
+    return LayoutBuilder(
+      builder: (context, cons) => Wrap(
+        spacing: 12,
+        runSpacing: 12,
+        crossAxisAlignment: WrapCrossAlignment.center,
+        children: [
+          SizedBox(
+            width: min(430.0, cons.maxWidth),
+            child: TextField(
+              controller: _search,
+              onChanged: (_) => setState(() => _page = 0),
+              decoration: InputDecoration(
+                hintText: 'Search by tenant name or room...',
+                prefixIcon: const Icon(Icons.search, size: 20),
+                isDense: true,
+                contentPadding: const EdgeInsets.symmetric(vertical: 14),
+                border: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Color(0xFFD4D4D4))),
+                enabledBorder: OutlineInputBorder(
+                    borderRadius: BorderRadius.circular(14),
+                    borderSide: const BorderSide(color: Color(0xFFD4D4D4))),
+              ),
+            ),
+          ),
+          _FilterDropdown(
+            value: roomValue,
+            items: [
+              const DropdownMenuItem(value: 'all', child: Text('All Rooms')),
+              for (final r in rooms)
+                DropdownMenuItem(
+                    value: r.id, child: Text('Room ${r.roomNumber}')),
+            ],
+            onChanged: (v) => setState(() {
+              _roomFilter = v ?? 'all';
+              _page = 0;
+            }),
+          ),
+          _FilterDropdown(
+            value: _statusFilter,
+            items: [
+              const DropdownMenuItem(value: 'all', child: Text('All Statuses')),
+              for (final s in _kStatuses)
+                DropdownMenuItem(
+                    value: s, child: Text(_cap(s.replaceAll('_', ' ')))),
+            ],
+            onChanged: (v) => setState(() {
+              _statusFilter = v ?? 'all';
+              _page = 0;
+            }),
+          ),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
+            decoration: BoxDecoration(
+                color: _kPink, borderRadius: BorderRadius.circular(20)),
+            child: Text(
+              '$activeCount Active Tenant${activeCount == 1 ? '' : 's'}',
+              style: const TextStyle(
+                  color: Color(0xFFBE123C),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // Column flex values: name, room, contact, address, emergency, status, actions
+  static const _flex = [30, 15, 19, 32, 26, 14, 16];
+
+  Widget _table(List<Tenant> slice, int total, int page, int pages,
+      List<Room> rooms, List<Tenant> all, List<BedReservation> reservations) {
+    Widget cell(int i, Widget child) => Expanded(
+          flex: _flex[i],
+          child: Padding(
+            padding: EdgeInsets.only(right: i == 6 ? 0 : 12),
+            child: child,
+          ),
+        );
+    Widget head(int i, String text, {bool right = false}) => cell(
+          i,
+          Text(
+            text.toUpperCase(),
+            textAlign: right ? TextAlign.right : TextAlign.left,
+            style: const TextStyle(
+                fontSize: 11,
+                color: Colors.black45,
+                letterSpacing: 0.5,
+                fontWeight: FontWeight.w600),
+          ),
+        );
+
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(16),
+        child: LayoutBuilder(
+          builder: (context, cons) {
+            final width = max(cons.maxWidth, 1080.0);
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                SingleChildScrollView(
+                  scrollDirection: Axis.horizontal,
+                  child: SizedBox(
+                    width: width,
+                    child: Column(
+                      children: [
+                        Container(
+                          color: const Color(0xFFFAFAFA),
+                          padding: const EdgeInsets.symmetric(
+                              horizontal: 20, vertical: 16),
+                          child: Row(children: [
+                            head(0, 'Full name'),
+                            head(1, 'Room'),
+                            head(2, 'Contact number'),
+                            head(3, 'Address'),
+                            head(4, 'Emergency contact'),
+                            head(5, 'Status'),
+                            head(6, 'Actions', right: true),
+                          ]),
+                        ),
+                        if (slice.isEmpty)
+                          const Padding(
+                            padding: EdgeInsets.all(40),
+                            child: Text(
+                                'No tenants found. Click "Add Tenant" to create one.',
+                                style: TextStyle(color: Colors.black54)),
+                          ),
+                        for (final t in slice)
+                          Container(
+                            decoration: const BoxDecoration(
+                                border: Border(top: BorderSide(color: _kLine))),
+                            padding: const EdgeInsets.symmetric(
+                                horizontal: 20, vertical: 14),
+                            child: Row(
+                              crossAxisAlignment: CrossAxisAlignment.center,
+                              children: [
+                                cell(
+                                  0,
+                                  Row(children: [
+                                    InitialsAvatar(t.fullName),
+                                    const SizedBox(width: 12),
+                                    Expanded(
+                                      child: Column(
+                                        crossAxisAlignment:
+                                            CrossAxisAlignment.start,
+                                        children: [
+                                          Text(t.fullName,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontWeight: FontWeight.w600)),
+                                          Text(
+                                            t.username.contains('@')
+                                                ? t.username
+                                                : '@${t.username}',
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: const TextStyle(
+                                                fontSize: 12,
+                                                color: Colors.black54),
+                                          ),
+                                          if (t.onboardingStatus.isNotEmpty)
+                                            Text(
+                                              _onboardingLabel(
+                                                  t.onboardingStatus),
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: const TextStyle(
+                                                  fontSize: 11,
+                                                  color: Colors.black54),
+                                            ),
+                                        ],
+                                      ),
+                                    ),
+                                  ]),
+                                ),
+                                cell(1, _roomChip(t)),
+                                cell(2, Text(_orDash(t.contactNumber))),
+                                cell(
+                                    3,
+                                    Text(_orDash(t.addressLine),
+                                        maxLines: 2,
+                                        overflow: TextOverflow.ellipsis)),
+                                cell(4, _emergency(t)),
+                                cell(
+                                    5,
+                                    Align(
+                                        alignment: Alignment.centerLeft,
+                                        child: _statusPill(t.status))),
+                                cell(
+                                  6,
+                                  Row(
+                                      mainAxisAlignment: MainAxisAlignment.end,
+                                      children: [
+                                        if (!allowedTenantStatuses
+                                            .contains(t.status))
+                                          ActionIcon(
+                                            icon: Icons.fact_check_outlined,
+                                            tooltip: 'Review legacy tenant status',
+                                            color: const Color(0xFFB45309),
+                                            onPressed: () => _repairLegacyStatus(t),
+                                          ),
+                                        if (t.status != 'moved_out' &&
+                                            allowedTenantStatuses
+                                                .contains(t.status))
+                                          ActionIcon(
+                                            icon: Icons.edit_outlined,
+                                            tooltip: 'Edit tenant',
+                                            onPressed: () => _openForm(
+                                                rooms, all, reservations,
+                                                existing: t),
+                                          ),
+                                        if (t.status == 'pending' ||
+                                            t.status == 'active' ||
+                                            t.status == 'temporary_away')
+                                          PopupMenuButton<String>(
+                                            tooltip: 'Tenant lifecycle actions',
+                                            icon: const Icon(Icons.more_vert),
+                                            onSelected: (action) => action ==
+                                                    'resend_onboarding'
+                                                ? _sendTenantOnboardingEmail(
+                                                    t.id)
+                                                : _transitionLifecycle(
+                                                    t, action),
+                                            itemBuilder: (_) => [
+                                              if (t.onboardingStatus !=
+                                                      'complete' &&
+                                                  t.hasRealEmail)
+                                                PopupMenuItem(
+                                                  value: 'resend_onboarding',
+                                                  child: Text(
+                                                    t.onboardingStatus ==
+                                                            'email_failed'
+                                                        ? 'Retry password setup email'
+                                                        : t.onboardingStatus ==
+                                                                'email_sent'
+                                                            ? 'Resend password setup email'
+                                                            : 'Send password setup email',
+                                                  ),
+                                                ),
+                                              if (t.status == 'pending')
+                                                const PopupMenuItem(
+                                                  value: 'activate',
+                                                  child:
+                                                      Text('Activate Tenant'),
+                                                ),
+                                              if (t.status == 'active')
+                                                const PopupMenuItem(
+                                                  value: 'temporary_away',
+                                                  child: Text(
+                                                      'Mark Temporary Away'),
+                                                ),
+                                              if (t.status == 'temporary_away')
+                                                const PopupMenuItem(
+                                                  value: 'return_to_active',
+                                                  child:
+                                                      Text('Return to Active'),
+                                                ),
+                                              if (t.status == 'active' ||
+                                                  t.status == 'temporary_away')
+                                                const PopupMenuItem(
+                                                  value: 'move_out',
+                                                  child:
+                                                      Text('Process Move-Out'),
+                                                ),
+                                            ],
+                                          ),
+                                        if (t.status != 'moved_out' &&
+                                            allowedTenantStatuses
+                                                .contains(t.status))
+                                          ActionIcon(
+                                            icon: Icons.delete_outline,
+                                            tooltip: 'Delete tenant',
+                                            color: const Color(0xFFE11D48),
+                                            onPressed: () => _delete(t),
+                                          ),
+                                      ]),
+                                ),
+                              ],
+                            ),
+                          ),
+                      ],
+                    ),
+                  ),
+                ),
+                Container(
+                  decoration: const BoxDecoration(
+                      border: Border(top: BorderSide(color: _kLine))),
+                  padding:
+                      const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
+                  child: Wrap(
+                    alignment: WrapAlignment.spaceBetween,
+                    crossAxisAlignment: WrapCrossAlignment.center,
+                    runSpacing: 8,
+                    children: [
+                      Text(
+                          'Showing ${slice.length} of $total tenant${total == 1 ? '' : 's'}',
+                          style: const TextStyle(
+                              fontSize: 12.5, color: Colors.black54)),
+                      _pager(page, pages),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+
+  String _orDash(String? s) => s == null || s.trim().isEmpty ? '—' : s.trim();
+
+  Widget _roomChip(Tenant t) {
+    if (t.roomNumber == null || t.roomNumber!.isEmpty) return const Text('—');
+    final bed = t.bedNumber == null || t.bedNumber!.isEmpty
+        ? ''
+        : ' · Bed ${t.bedNumber}';
+    return Align(
+      alignment: Alignment.centerLeft,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+            color: const Color(0xFFF1F1F1),
+            borderRadius: BorderRadius.circular(8)),
+        child: Text('${t.roomNumber}$bed',
+            style: const TextStyle(fontSize: 12, color: Colors.black87)),
+      ),
+    );
+  }
+
+  Widget _emergency(Tenant t) {
+    if (!t.hasEmergency) return const Text('—');
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Text.rich(
+          TextSpan(children: [
+            TextSpan(
+                text: t.emergencyName.isEmpty ? '—' : t.emergencyName,
+                style: const TextStyle(fontWeight: FontWeight.w600)),
+            if (t.emergencyRelationship.isNotEmpty)
+              TextSpan(
+                  text: ' (${t.emergencyRelationship})',
+                  style: const TextStyle(color: Colors.black54)),
+          ]),
+          maxLines: 2,
+          overflow: TextOverflow.ellipsis,
+        ),
+        if (t.emergencyNumber.isNotEmpty)
+          Text(t.emergencyNumber,
+              style: const TextStyle(fontSize: 12.5, color: Colors.black54)),
+      ],
+    );
+  }
+
+  Widget _statusPill(String status) {
+    final (bg, fg) = switch (status) {
+      'active' => (const Color(0xFFE8F8F0), const Color(0xFF059669)),
+      'pending' => (const Color(0xFFFEF3C7), const Color(0xFFD97706)),
+      'temporary_away' => (const Color(0xFFEDE9FE), const Color(0xFF6D28D9)),
+      'moved_out' => (const Color(0xFFFEE2E2), const Color(0xFFB91C1C)),
+      _ => (const Color(0xFFE5E5E5), Colors.black54),
+    };
+    return Pill(
+      status == 'unknown' ? 'Needs review' : _cap(status.replaceAll('_', ' ')),
+      bg: bg,
+      fg: fg,
+    );
+  }
+
+  Widget _pager(int page, int pages) {
+    Widget nav(String label, VoidCallback? onTap) => TextButton(
+          onPressed: onTap,
+          style: TextButton.styleFrom(
+              foregroundColor: Colors.black54, minimumSize: const Size(0, 36)),
+          child: Text(label, style: const TextStyle(fontSize: 12.5)),
+        );
+    final from = max(0, page - 2);
+    final to = min(pages, from + 5);
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      nav('« Previous',
+          page > 0 ? () => setState(() => _page = page - 1) : null),
+      for (var i = from; i < to; i++)
+        Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 2),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(8),
+            onTap: () => setState(() => _page = i),
+            child: Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  color: i == page ? kMaroon : Colors.transparent,
+                  borderRadius: BorderRadius.circular(8)),
+              child: Text('${i + 1}',
+                  style: TextStyle(
+                      fontSize: 12.5,
+                      fontWeight: FontWeight.w600,
+                      color: i == page ? Colors.white : Colors.black54)),
+            ),
+          ),
+        ),
+      nav('Next »',
+          page < pages - 1 ? () => setState(() => _page = page + 1) : null),
+    ]);
+  }
+}
+
+// ===================================================================== small widgets
+
+class _FlashBanner extends StatelessWidget {
+  final String message;
+  final VoidCallback onClose;
+  const _FlashBanner(this.message, {required this.onClose});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      margin: const EdgeInsets.only(bottom: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+      decoration: BoxDecoration(
+        color: const Color(0xFFE8F8F0),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFBBF7D0)),
+      ),
+      child: Row(children: [
+        Expanded(
+            child: Text(message,
+                style: const TextStyle(
+                    color: Color(0xFF047857), fontWeight: FontWeight.w500))),
+        InkWell(
+            onTap: onClose,
+            child: const Icon(Icons.close, size: 18, color: Color(0xFF047857))),
+      ]),
+    );
+  }
+}
+
+class _StatData {
+  final String label, value, note;
+  final IconData icon;
+  const _StatData(this.label, this.value, this.note, this.icon);
+}
+
+class _StatRow extends StatelessWidget {
+  final List<_StatData> stats;
+  const _StatRow({required this.stats});
+
+  @override
+  Widget build(BuildContext context) {
+    return LayoutBuilder(builder: (context, cons) {
+      const gap = 16.0;
+      final perRow = cons.maxWidth >= 900 ? 4 : (cons.maxWidth >= 480 ? 2 : 1);
+      final w = (cons.maxWidth - gap * (perRow - 1)) / perRow;
+      return Wrap(
+        spacing: gap,
+        runSpacing: gap,
+        children: [
+          for (final s in stats)
+            SizedBox(
+              width: w,
+              child: AppCard(
+                padding: const EdgeInsets.all(20),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(s.label.toUpperCase(),
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  color: Colors.black45,
+                                  letterSpacing: 0.5)),
+                          const SizedBox(height: 6),
+                          Text(s.value,
+                              style: const TextStyle(
+                                  fontSize: 26, fontWeight: FontWeight.w700)),
+                          const SizedBox(height: 4),
+                          Text(s.note,
+                              style: const TextStyle(
+                                  fontSize: 12, color: Colors.black54)),
+                        ],
+                      ),
+                    ),
+                    Container(
+                      width: 40,
+                      height: 40,
+                      decoration: BoxDecoration(
+                          color: _kPink,
+                          borderRadius: BorderRadius.circular(12)),
+                      child: Icon(s.icon, size: 20, color: kMaroon),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+        ],
+      );
+    });
+  }
+}
+
+class _FilterDropdown extends StatelessWidget {
+  final String value;
+  final List<DropdownMenuItem<String>> items;
+  final ValueChanged<String?> onChanged;
+  const _FilterDropdown(
+      {required this.value, required this.items, required this.onChanged});
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      height: 46,
+      padding: const EdgeInsets.symmetric(horizontal: 14),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(14),
+        border: Border.all(color: const Color(0xFFD4D4D4)),
+      ),
+      child: DropdownButtonHideUnderline(
+        child: DropdownButton<String>(
+          value: value,
+          items: items,
+          onChanged: onChanged,
+          style: const TextStyle(fontSize: 14, color: Colors.black87),
+          borderRadius: BorderRadius.circular(12),
+        ),
+      ),
+    );
+  }
+}
+
+class _GradientButton extends StatelessWidget {
+  final String label;
+  final VoidCallback? onPressed;
+  final bool busy;
+  const _GradientButton({
+    required this.label,
+    required this.onPressed,
+    this.busy = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Opacity(
+      opacity: onPressed == null ? 0.7 : 1,
+      child: Material(
+        color: Colors.transparent,
+        child: Ink(
+          height: 48,
+          decoration: BoxDecoration(
+              gradient: _kGradient, borderRadius: BorderRadius.circular(12)),
+          child: InkWell(
+            borderRadius: BorderRadius.circular(12),
+            onTap: onPressed,
+            child: Center(
+              child: busy
+                  ? const SizedBox(
+                      width: 20,
+                      height: 20,
+                      child: CircularProgressIndicator(
+                          strokeWidth: 2, color: Colors.white))
+                  : Text(label,
+                      style: const TextStyle(
+                          color: Colors.white,
+                          fontWeight: FontWeight.w600,
+                          fontSize: 15)),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+// ===================================================================== add / edit dialog
+
+class _Saved {
+  final bool created;
+  final String name, username;
+  final String? tenantId;
+  const _Saved(
+      {required this.created,
+      required this.name,
+      required this.username,
+      this.tenantId});
+}
+
+class _TenantDialog extends StatefulWidget {
+  final List<Room> rooms;
+  final List<Tenant> tenants;
+  final List<BedReservation> reservations;
+  final Tenant? existing;
+  const _TenantDialog(
+      {required this.rooms,
+      required this.tenants,
+      required this.reservations,
+      this.existing});
+
+  @override
+  State<_TenantDialog> createState() => _TenantDialogState();
+}
+
+class _TenantDialogState extends State<_TenantDialog> {
+  final _name = TextEditingController();
+  final _username = TextEditingController();
+  final _contact = TextEditingController();
+  final _street = TextEditingController();
+  final _manualAddress = TextEditingController();
+  final _emName = TextEditingController();
+  final _emNumber = TextEditingController();
+
+  String? _roomId;
+  String? _bed;
+  String? _relationship;
+  String _status = 'pending';
+  DateTime? _moveIn;
+
+  // Address (PSGC)
+  bool _manual = false;
+  String? _addressNote;
+  bool _loadingProvinces = false,
+      _loadingCities = false,
+      _loadingBarangays = false;
+  List<PsgcItem> _provinces = [], _cities = [], _barangays = [];
+  PsgcItem? _province, _city, _barangay;
+
+  bool _busy = false;
+  String? _error;
+
+  bool get _editing => widget.existing != null;
+
+  @override
+  void initState() {
+    super.initState();
+    final t = widget.existing;
+    if (t != null) {
+      _name.text = t.fullName;
+      _username.text = t.username;
+      _contact.text = t.contactNumber ?? '';
+      final existingRoom = widget.rooms.where((r) => r.id == t.roomId);
+      _roomId = existingRoom.isEmpty ? null : t.roomId;
+      final currentRoom = existingRoom.isEmpty ? null : existingRoom.first;
+      _bed = currentRoom == null
+          ? t.bedNumber
+          : canonicalBedLabel(currentRoom.capacity, t.bedNumber) ?? t.bedNumber;
+      _error = _existingAssignmentError;
+      _status = allowedTenantStatuses.contains(t.status) ? t.status : 'unknown';
+      _moveIn = t.moveInDate;
+      _emName.text = t.emergencyName;
+      _emNumber.text = t.emergencyNumber;
+      _relationship =
+          t.emergencyRelationship.isEmpty ? null : t.emergencyRelationship;
+      _street.text = t.street;
+    }
+    if (t != null && t.province.isEmpty && t.addressLine.isNotEmpty) {
+      // The address was typed, not picked from the list.
+      _manual = true;
+      _manualAddress.text = t.addressLine;
+    } else {
+      _loadProvinces(restore: t);
+    }
+  }
+
+  @override
+  void dispose() {
+    for (final c in [
+      _name,
+      _username,
+      _contact,
+      _street,
+      _manualAddress,
+      _emName,
+      _emNumber
+    ]) {
+      c.dispose();
+    }
+    super.dispose();
+  }
+
+  // ------------------------------------------------------------ rooms & beds
+  Room? get _room {
+    for (final r in widget.rooms) {
+      if (r.id == _roomId) return r;
+    }
+    return null;
+  }
+
+  List<String> get _freeBeds {
+    final room = _room;
+    if (room == null) return [];
+    final existing = widget.existing;
+    if (room.status == 'maintenance') {
+      if (existing == null || existing.roomId != room.id) return [];
+      final existingBed = canonicalBedLabel(room.capacity, existing.bedNumber);
+      if (existingBed == null ||
+          bedHasActiveAssignment(
+            roomId: room.id,
+            bedNumber: existingBed,
+            tenants: widget.tenants,
+            reservations: widget.reservations,
+            excludingTenantId: existing.id,
+          )) {
+        return [];
+      }
+      return [existingBed];
+    }
+    return availableBedLabels(
+      room: room,
+      tenants: widget.tenants,
+      reservations: widget.reservations,
+      excludingTenantId: widget.existing?.id,
+    );
+  }
+
+  String? get _existingAssignmentError {
+    final tenant = widget.existing;
+    if (tenant == null) return null;
+    final roomId = tenant.roomId?.trim();
+    final bedNumber = tenant.bedNumber?.trim();
+    final hasRoom = roomId != null && roomId.isNotEmpty;
+    final hasBed = bedNumber != null && bedNumber.isNotEmpty;
+    if (hasRoom != hasBed) {
+      return 'The tenant has an incomplete room/bed assignment. Resolve it before editing.';
+    }
+    if (!hasRoom) {
+      if (tenant.roomNumber?.trim().isNotEmpty == true) {
+        return 'The tenant has a room number without a room/bed assignment. Resolve it before editing.';
+      }
+      return null;
+    }
+    if (tenant.roomId != roomId) {
+      return 'The tenant’s room identifier is malformed. Resolve the assignment before editing.';
+    }
+    Room? existingRoom;
+    for (final room in widget.rooms) {
+      if (room.id == roomId) {
+        existingRoom = room;
+        break;
+      }
+    }
+    if (existingRoom == null) {
+      return 'The tenant’s existing room no longer exists. Resolve the assignment before editing.';
+    }
+    if (tenant.roomNumber != existingRoom.roomNumber) {
+      return 'The tenant’s room number does not match the existing room. Resolve the assignment before editing.';
+    }
+    if (existingRoom.status != 'available' &&
+        existingRoom.status != 'maintenance') {
+      return 'The tenant’s existing room has an invalid status. Resolve the assignment before editing.';
+    }
+    final existingBed = canonicalBedLabel(existingRoom.capacity, bedNumber);
+    if (existingBed == null) {
+      return 'The tenant’s existing bed is outside the room capacity. Resolve the assignment before editing.';
+    }
+    if (bedHasActiveAssignment(
+      roomId: existingRoom.id,
+      bedNumber: existingBed,
+      tenants: widget.tenants,
+      reservations: widget.reservations,
+      excludingTenantId: tenant.id,
+    )) {
+      return 'The tenant’s existing bed conflicts with another assignment. Resolve the conflict before editing.';
+    }
+    return null;
+  }
+
+  // ------------------------------------------------------------ PSGC
+  PsgcItem? _byName(List<PsgcItem> list, String name) {
+    final n = name.trim().toLowerCase();
+    for (final i in list) {
+      if (i.name.toLowerCase() == n) return i;
+    }
+    return null;
+  }
+
+  Future<void> _loadProvinces({Tenant? restore}) async {
+    setState(() => _loadingProvinces = true);
+    try {
+      final list = await PsgcService.provinces();
+      if (!mounted) return;
+      setState(() {
+        _provinces = list;
+        _loadingProvinces = false;
+        _addressNote = null;
+      });
+      if (restore != null && restore.province.isNotEmpty) {
+        await _restore(restore);
+      }
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingProvinces = false;
+        _manual = true;
+        _addressNote =
+            'Could not load the address list. Type the address instead.';
+        if (restore != null && _manualAddress.text.isEmpty) {
+          _manualAddress.text = restore.addressLine;
+        }
+      });
+    }
+  }
+
+  /// Re-select the saved province / city / barangay when editing.
+  Future<void> _restore(Tenant t) async {
+    try {
+      final p = _byName(_provinces, t.province);
+      if (p == null) throw Exception('province');
+      setState(() {
+        _province = p;
+        _loadingCities = true;
+      });
+      final cities = await PsgcService.cities(p);
+      if (!mounted) return;
+      final c = _byName(cities, t.city);
+      setState(() {
+        _cities = cities;
+        _city = c;
+        _loadingCities = false;
+      });
+      if (c == null) return;
+      setState(() => _loadingBarangays = true);
+      final barangays = await PsgcService.barangays(c);
+      if (!mounted) return;
+      setState(() {
+        _barangays = barangays;
+        _barangay = _byName(barangays, t.barangay);
+        _loadingBarangays = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() {
+        _loadingCities = false;
+        _loadingBarangays = false;
+        _manual = true;
+        _manualAddress.text = t.addressLine;
+      });
+    }
+  }
+
+  Future<void> _pickProvince(String? code) async {
+    final found = _provinces.where((e) => e.code == code).toList();
+    if (found.isEmpty) return;
+    final p = found.first;
+    setState(() {
+      _province = p;
+      _city = null;
+      _barangay = null;
+      _cities = [];
+      _barangays = [];
+      _loadingCities = true;
+    });
+    try {
+      final list = await PsgcService.cities(p);
+      if (!mounted || _province?.code != p.code) return;
+      setState(() {
+        _cities = list;
+        _loadingCities = false;
+      });
+    } catch (_) {
+      _psgcFailed();
+    }
+  }
+
+  Future<void> _pickCity(String? code) async {
+    final found = _cities.where((e) => e.code == code).toList();
+    if (found.isEmpty) return;
+    final c = found.first;
+    setState(() {
+      _city = c;
+      _barangay = null;
+      _barangays = [];
+      _loadingBarangays = true;
+    });
+    try {
+      final list = await PsgcService.barangays(c);
+      if (!mounted || _city?.code != c.code) return;
+      setState(() {
+        _barangays = list;
+        _loadingBarangays = false;
+      });
+    } catch (_) {
+      _psgcFailed();
+    }
+  }
+
+  void _psgcFailed() {
+    if (!mounted) return;
+    setState(() {
+      _loadingCities = false;
+      _loadingBarangays = false;
+      _manual = true;
+      _addressNote =
+          'Could not load the address list. Type the address instead.';
+    });
+  }
+
+  void _toggleManual() {
+    setState(() {
+      _manual = !_manual;
+      _addressNote = null;
+    });
+    if (!_manual && _provinces.isEmpty && !_loadingProvinces) _loadProvinces();
+  }
+
+  // ------------------------------------------------------------ save
+  Future<void> _save() async {
+    if (_editing && !allowedTenantStatuses.contains(widget.existing!.status)) {
+      return setState(() {
+        _error = 'This tenant has an unrecognized lifecycle status '
+            '(${widget.existing!.status}). Review the record before editing.';
+      });
+    }
+    final name = _name.text.trim();
+    final login = _username.text.trim().toLowerCase();
+    if (name.isEmpty || login.isEmpty) {
+      return setState(() => _error = _editing
+          ? 'Enter the full name.'
+          : 'Enter the full name and the email.');
+    }
+    // New tenants sign in with their email, so a password-reset link can reach them.
+    if (!_editing && InputValidation.emailError(login) != null) {
+      return setState(() =>
+          _error = 'Enter a valid email address. The tenant signs in with it.');
+    }
+    final contact = _contact.text.trim();
+    if (_status == 'active' && _moveIn == null) {
+      return setState(() =>
+          _error = 'An Active tenant must have an official move-in date.');
+    }
+    final normalizedContact = contact.isEmpty
+        ? ''
+        : InputValidation.normalizePhilippineMobile(contact);
+    if (contact.isNotEmpty && normalizedContact == null) {
+      return setState(() =>
+          _error = 'Enter a valid Philippine mobile number (09XXXXXXXXX).');
+    }
+    final emNumber = _emNumber.text.trim();
+    final normalizedEmergencyNumber = emNumber.isEmpty
+        ? ''
+        : InputValidation.normalizePhilippineMobile(emNumber);
+    if (emNumber.isNotEmpty && normalizedEmergencyNumber == null) {
+      return setState(() =>
+          _error = 'Enter a valid Philippine emergency contact mobile number.');
+    }
+    final hasEmergencyDetails = _emName.text.trim().isNotEmpty ||
+        (_relationship ?? '').isNotEmpty ||
+        emNumber.isNotEmpty;
+    if (hasEmergencyDetails &&
+        (_emName.text.trim().isEmpty ||
+            (_relationship ?? '').isEmpty ||
+            emNumber.isEmpty)) {
+      return setState(() => _error =
+          'Complete the emergency contact name, relationship, and number.');
+    }
+    final assignmentError = _existingAssignmentError;
+    if (assignmentError != null) {
+      return setState(() => _error = assignmentError);
+    }
+    final room = _room;
+    final bed = _freeBeds.contains(_bed) ? _bed : null;
+    if (room == null || bed == null) {
+      return setState(() => _error = _editing &&
+              _roomId == widget.existing?.roomId
+          ? 'The existing room/bed assignment is invalid or conflicting. Resolve it before saving.'
+          : 'Choose a room and a bed.');
+    }
+
+    var province = '', city = '', barangay = '', street = '', address = '';
+    if (_manual) {
+      address = _manualAddress.text.trim();
+    } else {
+      province = _province?.name ?? '';
+      city = _city?.name ?? '';
+      barangay = _barangay?.name ?? '';
+      street = _street.text.trim();
+      address = Db.buildAddress(
+          street: street, barangay: barangay, city: city, province: province);
+    }
+
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      if (_editing) {
+        await Db.updateTenant(
+          widget.existing!.id,
+          fullName: name,
+          contactNumber: normalizedContact ?? '',
+          room: room,
+          bed: bed,
+          moveIn: _moveIn,
+          status: _status,
+          province: province,
+          city: city,
+          barangay: barangay,
+          street: street,
+          address: address,
+          emergencyName: _emName.text,
+          emergencyRelationship: _relationship ?? '',
+          emergencyNumber: normalizedEmergencyNumber ?? '',
+        );
+        if (mounted) {
+          Navigator.pop(
+              context, _Saved(created: false, name: name, username: login));
+        }
+      } else {
+        final tenantId = await Db.createTenant(
+          fullName: name,
+          loginId: login,
+          contactNumber: normalizedContact ?? '',
+          room: room,
+          bed: bed,
+          moveIn: _moveIn,
+          status: _status,
+          province: province,
+          city: city,
+          barangay: barangay,
+          street: street,
+          address: address,
+          emergencyName: _emName.text,
+          emergencyRelationship: _relationship ?? '',
+          emergencyNumber: normalizedEmergencyNumber ?? '',
+        );
+        if (mounted) {
+          Navigator.pop(
+              context,
+              _Saved(
+                  created: true,
+                  name: name,
+                  username: login,
+                  tenantId: tenantId));
+        }
+      }
+    } on StateError catch (e) {
+      if (mounted) setState(() => _error = e.message.toString());
+    } catch (error) {
+      if (mounted) {
+        setState(() => _error = _operationError(
+            error, 'Could not save the tenant. Please try again.'));
+      }
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  // ------------------------------------------------------------ UI helpers
+  static const _hint = TextStyle(color: Color(0xFF9CA3AF), fontSize: 14);
+
+  InputDecoration _deco({String? hint, bool enabled = true, Widget? suffix}) =>
+      InputDecoration(
+        hintText: hint,
+        hintStyle: _hint,
+        isDense: true,
+        suffixIcon: suffix,
+        filled: true,
+        fillColor: enabled ? Colors.white : const Color(0xFFF1F1F1),
+        contentPadding:
+            const EdgeInsets.symmetric(horizontal: 12, vertical: 13),
+        border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: Color(0xFFD4D4D4))),
+        enabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: Color(0xFFD4D4D4))),
+        disabledBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: Color(0xFFE5E5E5))),
+        focusedBorder: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(10),
+            borderSide: const BorderSide(color: kMaroon)),
+      );
+
+  Widget _labeled(String label, Widget child) => Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label,
+              style: const TextStyle(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w600,
+                  color: Colors.black87)),
+          const SizedBox(height: 6),
+          child,
+        ],
+      );
+
+  Widget _two(Widget a, Widget b) => Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Expanded(child: a),
+          const SizedBox(width: 12),
+          Expanded(child: b)
+        ],
+      );
+
+  Widget _dropdown({
+    Key? key,
+    required String? value,
+    required String hint,
+    required List<DropdownMenuItem<String>> items,
+    required ValueChanged<String?>? onChanged,
+  }) {
+    return DropdownButtonFormField<String>(
+      key: key,
+      initialValue: value,
+      isExpanded: true,
+      decoration: _deco(enabled: onChanged != null),
+      hint: Text(hint, style: _hint, overflow: TextOverflow.ellipsis),
+      disabledHint: Text(hint, style: _hint, overflow: TextOverflow.ellipsis),
+      style: const TextStyle(fontSize: 14, color: Colors.black87),
+      items: items,
+      onChanged: onChanged,
+    );
+  }
+
+  List<DropdownMenuItem<String>> _psgcItems(List<PsgcItem> list) => [
+        for (final i in list)
+          DropdownMenuItem(
+              value: i.code,
+              child: Text(i.name, overflow: TextOverflow.ellipsis))
+      ];
+
+  Widget _addressSection() {
+    final link = InkWell(
+      onTap: _toggleManual,
+      child: Text(_manual ? 'Pick from list' : 'Type it instead',
+          style: const TextStyle(color: kMaroon, fontSize: 12.5)),
+    );
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            const Text('Address',
+                style: TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+            link
+          ],
+        ),
+        const SizedBox(height: 6),
+        if (_addressNote != null)
+          Padding(
+              padding: const EdgeInsets.only(bottom: 8),
+              child: Text(_addressNote!,
+                  style:
+                      const TextStyle(fontSize: 12, color: Color(0xFFD97706)))),
+        if (_manual)
+          TextField(
+            controller: _manualAddress,
+            minLines: 2,
+            maxLines: 3,
+            textCapitalization: TextCapitalization.words,
+            decoration:
+                _deco(hint: 'e.g. Zone 3, Luna Weste, Umingan, Pangasinan'),
+          )
+        else ...[
+          _two(
+            _dropdown(
+              value: _province?.code,
+              hint: _loadingProvinces
+                  ? 'Loading provinces...'
+                  : 'Select province',
+              items: _psgcItems(_provinces),
+              onChanged: _loadingProvinces || _provinces.isEmpty
+                  ? null
+                  : _pickProvince,
+            ),
+            _dropdown(
+              key: ValueKey('city-${_province?.code}-${_cities.length}'),
+              value: _city?.code,
+              hint: _loadingCities ? 'Loading...' : 'City / Municipality',
+              items: _psgcItems(_cities),
+              onChanged: _cities.isEmpty ? null : _pickCity,
+            ),
+          ),
+          const SizedBox(height: 12),
+          _two(
+            _dropdown(
+              key: ValueKey('brgy-${_city?.code}-${_barangays.length}'),
+              value: _barangay?.code,
+              hint: _loadingBarangays ? 'Loading...' : 'Barangay',
+              items: _psgcItems(_barangays),
+              onChanged: _barangays.isEmpty
+                  ? null
+                  : (c) => setState(() =>
+                      _barangay = _barangays.firstWhere((e) => e.code == c)),
+            ),
+            TextField(
+              controller: _street,
+              textCapitalization: TextCapitalization.words,
+              decoration: _deco(hint: 'Purok / Street (optional)'),
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _moveInField() {
+    return InkWell(
+      borderRadius: BorderRadius.circular(10),
+      onTap: () async {
+        final d = await showDatePicker(
+          context: context,
+          initialDate: _moveIn ?? DateTime.now(),
+          firstDate: DateTime(2020),
+          lastDate: DateTime(2040),
+        );
+        if (d != null) setState(() => _moveIn = d);
+      },
+      child: InputDecorator(
+        decoration: _deco(
+            suffix: const Icon(Icons.calendar_today_outlined,
+                size: 18, color: Colors.black54)),
+        child: Text(
+          _moveIn == null
+              ? 'mm/dd/yyyy'
+              : DateFormat('MM/dd/yyyy').format(_moveIn!),
+          style: _moveIn == null
+              ? _hint
+              : const TextStyle(fontSize: 14, color: Colors.black87),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final freeBeds = _freeBeds;
+    final rel = _relationship;
+    final relationships = [
+      ..._kRelationships,
+      if (rel != null && !_kRelationships.contains(rel)) rel
+    ];
+    // Older tenants may still have a plain username; their login cannot be changed.
+    final legacyUsername = _editing && !widget.existing!.username.contains('@');
+
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      insetPadding: const EdgeInsets.all(16),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(18)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 520),
+        child: SingleChildScrollView(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(_editing ? 'Edit Tenant' : 'Add Tenant',
+                  style: const TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(
+                  _editing
+                      ? 'Update the tenant details and room placement.'
+                      : 'Create a boarder account and place them in a room.',
+                  style: const TextStyle(color: Colors.black54, fontSize: 13)),
+              const SizedBox(height: 16),
+              _labeled(
+                  'Full Name',
+                  TextField(
+                      controller: _name,
+                      textCapitalization: TextCapitalization.words,
+                      decoration: _deco(hint: 'e.g. Juan Dela Cruz'))),
+              const SizedBox(height: 14),
+              _two(
+                _labeled(
+                  legacyUsername ? 'Username' : 'Email',
+                  TextField(
+                      controller: _username,
+                      enabled: !_editing,
+                      autocorrect: false,
+                      keyboardType: TextInputType.emailAddress,
+                      decoration: _deco(
+                          hint: _editing ? null : 'juan@gmail.com',
+                          enabled: !_editing)),
+                ),
+                _labeled(
+                  'Contact Number',
+                  TextField(
+                      controller: _contact,
+                      keyboardType: TextInputType.phone,
+                      decoration: _deco(hint: '09*********')),
+                ),
+              ),
+              if (!_editing) ...[
+                const SizedBox(height: 6),
+                const Text(
+                  'The tenant signs in with this email.',
+                  style: TextStyle(fontSize: 11.5, color: Colors.black45),
+                ),
+              ],
+              const SizedBox(height: 14),
+              _two(
+                _labeled(
+                  'Room',
+                  _dropdown(
+                    value: _roomId,
+                    hint: 'Select a room',
+                    items: [
+                      for (final r in widget.rooms.where((room) =>
+                          room.status == 'available' ||
+                          widget.existing?.roomId == room.id))
+                        DropdownMenuItem(
+                          value: r.id,
+                          child: Text(
+                            r.status == 'maintenance'
+                                ? 'Room ${r.roomNumber} (Maintenance · current assignment)'
+                                : r.status != 'available' || r.capacity < 1
+                                    ? 'Room ${r.roomNumber} (Needs status review)'
+                                    : '${r.roomNumber} (${availableBedLabels(room: r, tenants: widget.tenants, reservations: widget.reservations, excludingTenantId: widget.existing?.id).length} free)',
+                            overflow: TextOverflow.ellipsis,
+                          ),
+                        ),
+                    ],
+                    onChanged: (id) => setState(() {
+                      _roomId = id;
+                      _bed = null;
+                    }),
+                  ),
+                ),
+                _labeled(
+                  'Bed Number',
+                  _dropdown(
+                    key: ValueKey('bed-$_roomId'),
+                    value: freeBeds.contains(_bed) ? _bed : null,
+                    hint: _roomId == null
+                        ? 'Select a room first'
+                        : (freeBeds.isEmpty ? 'No free beds' : 'Select a bed'),
+                    items: [
+                      for (final b in freeBeds)
+                        DropdownMenuItem(
+                            value: b,
+                            child: Text(_editing &&
+                                    widget.existing!.roomId == _roomId &&
+                                    (widget.existing!.bedNumber ?? '')
+                                            .trim()
+                                            .toLowerCase() ==
+                                        b.toLowerCase()
+                                ? 'Bed $b · Current bed'
+                                : 'Bed $b'))
+                    ],
+                    onChanged: _roomId == null || freeBeds.isEmpty
+                        ? null
+                        : (b) => setState(() => _bed = b),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 14),
+              _addressSection(),
+              const SizedBox(height: 16),
+              Container(
+                padding: const EdgeInsets.all(16),
+                decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(12),
+                    border: Border.all(color: _kLine)),
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    const Text('Emergency Contact',
+                        style: TextStyle(
+                            fontSize: 15, fontWeight: FontWeight.w700)),
+                    const SizedBox(height: 12),
+                    _two(
+                      _labeled(
+                          'Contact Name',
+                          TextField(
+                              controller: _emName,
+                              textCapitalization: TextCapitalization.words,
+                              decoration: _deco(hint: 'Gloria Cruz'))),
+                      _labeled(
+                        'Relationship',
+                        _dropdown(
+                          value: _relationship,
+                          hint: 'Select relationship',
+                          items: [
+                            const DropdownMenuItem(
+                                value: '', child: Text('None (clear contact)')),
+                            for (final r in relationships)
+                              DropdownMenuItem(value: r, child: Text(r))
+                          ],
+                          onChanged: (v) => setState(() => _relationship = v),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    _labeled(
+                        'Contact Number',
+                        TextField(
+                            controller: _emNumber,
+                            keyboardType: TextInputType.phone,
+                            decoration: _deco(hint: '09**********'))),
+                  ],
+                ),
+              ),
+              const SizedBox(height: 14),
+              _two(
+                _labeled(
+                  'Status',
+                  _editing
+                      ? InputDecorator(
+                          decoration: _deco(),
+                          child: Text(_status == 'unknown'
+                              ? 'Needs status review'
+                              : _cap(_status.replaceAll('_', ' '))),
+                        )
+                      : _dropdown(
+                          value: _status,
+                          hint: 'Status',
+                          items: [
+                            for (final s in _kCreateStatuses)
+                              DropdownMenuItem(value: s, child: Text(_cap(s)))
+                          ],
+                          onChanged: (v) =>
+                              setState(() => _status = v ?? 'pending'),
+                        ),
+                ),
+                _labeled('Move-in Date', _moveInField()),
+              ),
+              if (!_editing) ...[
+                const SizedBox(height: 12),
+                const Text(
+                  'After account creation, DormEase will request a password setup email. The tenant creates their own password from its link.',
+                  style: TextStyle(fontSize: 12, color: Colors.black54),
+                ),
+              ],
+              if (_error != null) ...[
+                const SizedBox(height: 12),
+                Text(_error!, style: const TextStyle(color: Colors.red)),
+              ],
+              const SizedBox(height: 18),
+              Row(children: [
+                Expanded(
+                  child: OutlinedButton(
+                    style: OutlinedButton.styleFrom(
+                        foregroundColor: Colors.black54,
+                        side: const BorderSide(color: Color(0xFFD4D4D4))),
+                    onPressed: _busy ? null : () => Navigator.pop(context),
+                    child: const Text('Cancel'),
+                  ),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                    child: _GradientButton(
+                        label: _editing ? 'Save Changes' : 'Add Tenant',
+                        busy: _busy,
+                        onPressed: _busy ? null : _save)),
+              ]),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _RemoveTenantDialog extends StatelessWidget {
+  final Tenant tenant;
+  const _RemoveTenantDialog({required this.tenant});
+
+  @override
+  Widget build(BuildContext context) {
+    final room = (tenant.roomNumber ?? '').trim();
+    return Dialog(
+      backgroundColor: Colors.white,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(maxWidth: 400),
+        child: Padding(
+          padding: const EdgeInsets.all(28),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 52,
+                height: 52,
+                decoration: const BoxDecoration(
+                    color: Color(0xFFFFE4E6), shape: BoxShape.circle),
+                child: const Icon(Icons.error_outline,
+                    color: Color(0xFFC00000), size: 28),
+              ),
+              const SizedBox(height: 16),
+              Text(
+                  room.isEmpty
+                      ? 'Remove ${tenant.fullName}?'
+                      : 'Remove ${tenant.fullName} from $room?',
+                  textAlign: TextAlign.center,
+                  style: const TextStyle(
+                      fontSize: 16, fontWeight: FontWeight.w700)),
+              const SizedBox(height: 8),
+              const Text(
+                  'This permanently removes the tenant account and frees their bed. Tenants with billing or maintenance history must use Process Move-Out so their records are preserved.',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: Colors.black54, fontSize: 12.5)),
+              const SizedBox(height: 22),
+              Row(
+                children: [
+                  Expanded(
+                    child: FilledButton(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        backgroundColor: const Color(0xFFF4F4F5),
+                        foregroundColor: Colors.black87,
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () => Navigator.pop(context, false),
+                      child: const Text('Cancel'),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: FilledButton.icon(
+                      style: FilledButton.styleFrom(
+                        minimumSize: const Size(0, 44),
+                        backgroundColor: const Color(0xFFC00000),
+                        shape: RoundedRectangleBorder(
+                            borderRadius: BorderRadius.circular(10)),
+                      ),
+                      onPressed: () => Navigator.pop(context, true),
+                      icon: const Icon(Icons.delete_outline, size: 18),
+                      label: const Text('Delete'),
+                    ),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}

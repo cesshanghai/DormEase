@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter/material.dart';
 import 'package:intl/intl.dart';
 
@@ -8,6 +9,7 @@ import '../core/services/auth_service.dart';
 import '../core/services/db.dart';
 import '../core/theme.dart';
 import '../core/widgets.dart';
+import 'admin_notifications.dart';
 import 'announcements_page.dart';
 import 'dashboard_page.dart';
 import 'guest_applications_page.dart';
@@ -56,17 +58,6 @@ const _titles = [
 /// Breadcrumb text. The Laravel dashboard says "Overview", every other page uses its own name.
 String _crumb(int i) => i == 0 ? 'Overview' : _titles[i];
 
-enum _NoticeType { payment, overdue, maintenance }
-
-class _Notice {
-  final String id, title, body;
-  final _NoticeType type;
-  final int page; // admin page to open
-  final DateTime? time;
-  const _Notice(
-      this.id, this.type, this.title, this.body, this.page, this.time);
-}
-
 String _ago(DateTime? t) {
   if (t == null) return '';
   final s = DateTime.now().difference(t).inSeconds;
@@ -99,10 +90,18 @@ class _AdminShellState extends State<AdminShell> {
     super.initState();
     _subs.add(Db.allBills().listen((v) {
       if (mounted) setState(() => _bills = v);
-    }, onError: (_) {}));
+    }, onError: (error) {
+      if (kDebugMode) {
+        debugPrint('AdminShell Db.allBills() stream error: $error');
+      }
+    }));
     _subs.add(Db.allMaintenance().listen((v) {
       if (mounted) setState(() => _repairs = v);
-    }, onError: (_) {}));
+    }, onError: (error) {
+      if (kDebugMode) {
+        debugPrint('AdminShell Db.allMaintenance() stream error: $error');
+      }
+    }));
   }
 
   @override
@@ -115,66 +114,8 @@ class _AdminShellState extends State<AdminShell> {
 
   // ---------------------------------------------------------- notifications
   /// Built from live data (nothing is stored), same three kinds as the Laravel bell.
-  List<_Notice> _notices() {
-    final out = <_Notice>[];
-    for (final b in _bills) {
-      if (b.isSettled) continue;
-      final room = b.roomNumber.isEmpty ? '—' : b.roomNumber;
-      final name = b.tenantName.isEmpty ? 'a tenant' : b.tenantName;
-      switch (b.state) {
-        case BillState.cancelled:
-          break;
-        case BillState.needsReview:
-          out.add(_Notice(
-              'payment-review-${b.id}',
-              _NoticeType.payment,
-              'Bill needs review: $name',
-              'The saved bill status is unsupported. Review the billing record before taking payment action. Room $room.',
-              4,
-              b.dueDate));
-        case BillState.overdue:
-        case BillState.overduePartiallyPaid:
-          out.add(_Notice(
-              'payment-overdue-${b.id}',
-              _NoticeType.overdue,
-              'Overdue rent: $name',
-              '${money(b.outstandingBalance)} outstanding · Room $room · due ${DateFormat('MMM dd, yyyy').format(b.dueDate)}',
-              4,
-              b.dueDate));
-        case BillState.awaiting:
-        case BillState.upcoming:
-        case BillState.due:
-        case BillState.gracePeriod:
-        case BillState.partiallyPaid:
-          out.add(_Notice(
-              'payment-pending-${b.id}',
-              _NoticeType.payment,
-              (b.state == BillState.awaiting
-                      ? 'Payment proof from '
-                      : 'Pending payment from ') +
-                  name,
-              '${money(b.outstandingBalance)} outstanding · Room $room · ${b.state.label}',
-              4,
-              b.proofSubmittedAt ?? b.dueDate));
-        case BillState.paid:
-          break;
-      }
-    }
-    for (final m in _repairs) {
-      if (m.status == 'in_progress' || m.status == 'resolved') continue;
-      final text = m.description.isEmpty ? m.category : m.description;
-      out.add(_Notice(
-          'maintenance-${m.id}',
-          _NoticeType.maintenance,
-          'New maintenance request',
-          text.length > 70 ? '${text.substring(0, 70)}…' : text,
-          5,
-          m.createdAt));
-    }
-    out.sort((a, b) =>
-        (b.time ?? DateTime(2000)).compareTo(a.time ?? DateTime(2000)));
-    return out.take(20).toList();
-  }
+  List<AdminNotice> _notices() =>
+      buildAdminNotifications(bills: _bills, repairs: _repairs);
 
   Widget _bell() {
     final items = _notices();
@@ -182,18 +123,18 @@ class _AdminShellState extends State<AdminShell> {
     final menuWidth =
         (MediaQuery.sizeOf(context).width - 24).clamp(180.0, 380.0).toDouble();
 
-    (IconData, Color, Color) style(_NoticeType t) => switch (t) {
-          _NoticeType.payment => (
+    (IconData, Color, Color) style(AdminNoticeType t) => switch (t) {
+          AdminNoticeType.payment => (
               DormEaseIcons.payments,
               const Color(0xFFD97706),
               const Color(0xFFFFFBEB)
             ),
-          _NoticeType.overdue => (
+          AdminNoticeType.overdue => (
               DormEaseIcons.warning,
               const Color(0xFFE11D48),
               const Color(0xFFFFF1F2)
             ),
-          _NoticeType.maintenance => (
+          AdminNoticeType.maintenance => (
               DormEaseIcons.maintenance,
               const Color(0xFF0284C7),
               const Color(0xFFF0F9FF)
@@ -495,26 +436,8 @@ class _AdminShellState extends State<AdminShell> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
             children: [
-              Row(
-                children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                        color: const Color(0x26FFFFFF),
-                        borderRadius: BorderRadius.circular(8)),
-                    alignment: Alignment.center,
-                    child: const DormEaseMark(color: Colors.white, size: 21),
-                  ),
-                  const SizedBox(width: 8),
-                  const Text('DormEase',
-                      style: TextStyle(
-                          color: Colors.white,
-                          fontSize: 16,
-                          fontWeight: FontWeight.w600)),
-                ],
-              ),
-              const SizedBox(height: 4),
+              const DormEaseBrand(iconSize: 28, onDark: true),
+              const SizedBox(height: 8),
               const Text('ADMINISTRATION',
                   style: TextStyle(
                       color: Color(0x99FFFFFF),

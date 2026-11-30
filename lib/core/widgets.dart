@@ -167,72 +167,120 @@ class AppCard extends StatelessWidget {
   }
 }
 
-/// Compact DormEase architectural mark used on the splash and Admin hero.
+// ─── DormEase Brand Widgets (uses assets/images/DRMLOGO.jpg) ────────────────
+const _kLogoAsset = 'assets/images/DRMLOGO.jpg';
+
+/// DormEase square icon mark rendered from `assets/images/DRMLOGO.jpg`.
+///
+/// Use [DormEaseBrand] for the icon + "DormEase" wordmark lockup.
+class DormEaseDMark extends StatelessWidget {
+  final Color color;
+  final double size;
+  final bool onDark;
+
+  const DormEaseDMark({
+    super.key,
+    this.color = kMaroon,
+    this.size = 40,
+    this.onDark = false,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final icon = ClipRRect(
+      borderRadius: BorderRadius.circular(size * 0.20),
+      child: Image.asset(
+        _kLogoAsset,
+        width: size,
+        height: size,
+        fit: BoxFit.contain,
+        filterQuality: FilterQuality.high,
+      ),
+    );
+
+    if (!onDark) return icon;
+
+    return Container(
+      width: size,
+      height: size,
+      padding: EdgeInsets.all(size * 0.08),
+      decoration: BoxDecoration(
+        color: Colors.white,
+        borderRadius: BorderRadius.circular(size * 0.22),
+        boxShadow: const [
+          BoxShadow(
+            color: Color(0x22000000),
+            blurRadius: 6,
+            offset: Offset(0, 2),
+          ),
+        ],
+      ),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(size * 0.14),
+        child: Image.asset(
+          _kLogoAsset,
+          fit: BoxFit.contain,
+          filterQuality: FilterQuality.high,
+        ),
+      ),
+    );
+  }
+}
+
+/// Full DormEase brand lockup: [DormEaseDMark] (`assets/images/DRMLOGO.jpg`) + 'DormEase' text.
+///
+/// [iconSize] controls the icon size; text scales automatically.
+/// Set [onDark] = true on maroon/dark surfaces for white text and a crisp
+/// white-backed icon.
+class DormEaseBrand extends StatelessWidget {
+  final double iconSize;
+  final double? fontSize;
+  final bool onDark;
+  final Color? iconColor;
+  final Color? textColor;
+
+  const DormEaseBrand({
+    super.key,
+    this.iconSize = 28,
+    this.fontSize,
+    this.onDark = false,
+    this.iconColor,
+    this.textColor,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    final tc = textColor ?? (onDark ? Colors.white : kMaroonDark);
+    final fs = fontSize ?? (iconSize * 0.62).clamp(12.0, 24.0);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.center,
+      children: [
+        DormEaseDMark(size: iconSize, onDark: onDark),
+        SizedBox(width: iconSize * 0.28),
+        Text(
+          'DormEase',
+          style: TextStyle(
+            color: tc,
+            fontSize: fs,
+            fontWeight: FontWeight.w700,
+            letterSpacing: -0.4,
+            height: 1,
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+/// Legacy compact mark — delegates to [DormEaseDMark].
 class DormEaseMark extends StatelessWidget {
   final Color color;
   final double size;
-
   const DormEaseMark({super.key, required this.color, this.size = 48});
 
   @override
-  Widget build(BuildContext context) => SizedBox.square(
-        dimension: size,
-        child: CustomPaint(painter: _DormEaseMarkPainter(color)),
-      );
-}
-
-class _DormEaseMarkPainter extends CustomPainter {
-  final Color color;
-  const _DormEaseMarkPainter(this.color);
-
-  @override
-  void paint(Canvas canvas, Size size) {
-    final unit = size.shortestSide / 48;
-    final stroke = Paint()
-      ..color = color
-      ..style = PaintingStyle.stroke
-      ..strokeWidth = 2.8 * unit
-      ..strokeCap = StrokeCap.round
-      ..strokeJoin = StrokeJoin.round;
-    final fill = Paint()
-      ..color = color
-      ..style = PaintingStyle.fill;
-    final building = RRect.fromRectAndRadius(
-      Rect.fromLTWH(size.width * .18, size.height * .12, size.width * .64,
-          size.height * .80),
-      Radius.circular(3.5 * unit),
-    );
-    canvas.drawRRect(building, stroke);
-    canvas.drawLine(Offset(size.width * .12, size.height * .92),
-        Offset(size.width * .88, size.height * .92), stroke);
-    for (final x in [.34, .66]) {
-      for (final y in [.32, .51]) {
-        canvas.drawRRect(
-          RRect.fromRectAndRadius(
-            Rect.fromCenter(
-              center: Offset(size.width * x, size.height * y),
-              width: 4.2 * unit,
-              height: 4.2 * unit,
-            ),
-            Radius.circular(unit),
-          ),
-          fill,
-        );
-      }
-    }
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromLTWH(size.width * .44, size.height * .65, size.width * .12,
-            size.height * .27),
-        Radius.circular(2 * unit),
-      ),
-      fill,
-    );
-  }
-
-  @override
-  bool shouldRepaint(covariant _DormEaseMarkPainter oldDelegate) =>
-      oldDelegate.color != color;
+  Widget build(BuildContext context) => DormEaseDMark(size: size, color: color);
 }
 
 class Pill extends StatelessWidget {

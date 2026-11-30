@@ -175,7 +175,7 @@ class Db {
         .call<Map<Object?, Object?>>({'applicationId': applicationId});
   }
 
-  static Future<String> createGuestApplicationConfirmationLink(
+  static Future<Map<String, Object?>> createGuestApplicationConfirmationLink(
       String applicationId) async {
     final result = await FirebaseFunctions.instance
         .httpsCallable('createGuestApplicationConfirmationLink')
@@ -184,7 +184,11 @@ class Db {
     if (token is! String || token.isEmpty) {
       throw StateError('The server did not return a confirmation link token.');
     }
-    return token;
+    return {
+      'token': token,
+      'reusedExistingLink': result.data['reusedExistingLink'] == true,
+      'replacedExistingToken': result.data['replacedExistingToken'] == true,
+    };
   }
 
   static Future<Map<String, Object?>> retryGuestApplicationConfirmationEmail(
@@ -200,6 +204,10 @@ class Db {
       'status': result.data['status'] is String
           ? result.data['status'] as String
           : 'failed',
+      'failureReason': result.data['failureReason'] is String
+          ? result.data['failureReason'] as String
+          : null,
+      'testOverrideUsed': result.data['testOverrideUsed'] == true,
       'resendUnavailable': result.data['resendUnavailable'] == true,
     };
   }
@@ -238,8 +246,7 @@ class Db {
         String email,
         bool alreadyConverted,
         String status,
-      })>
-      convertGuestApplication({
+      })> convertGuestApplication({
     required String applicationId,
     required String roomId,
     required String bedNumber,
@@ -656,10 +663,27 @@ class Db {
     });
   }
 
-  static Future<void> linkStaffAccount(String staffId, String email) async {
-    await FirebaseFunctions.instance
+  static Future<
+      ({
+        String staffId,
+        String uid,
+        String email,
+        bool alreadyLinked,
+      })> linkStaffAccount(String staffId, String email) async {
+    final normalizedEmail = email.trim().toLowerCase();
+    final result = await FirebaseFunctions.instance
         .httpsCallable('linkStaffAccount')
-        .call({'staffId': staffId, 'email': email.trim().toLowerCase()});
+        .call<Map<Object?, Object?>>({
+      'staffId': staffId,
+      'email': normalizedEmail,
+    });
+    final data = result.data;
+    return (
+      staffId: data['staffId'] as String? ?? staffId,
+      uid: data['uid'] as String? ?? '',
+      email: data['email'] as String? ?? normalizedEmail,
+      alreadyLinked: data['alreadyLinked'] == true,
+    );
   }
 
   static Future<void> startAssignedMaintenance(String jobId) async {
@@ -1030,16 +1054,32 @@ class Db {
     return result.data['staffId'] as String;
   }
 
-  static Future<void> provisionStaffAccount({
+  static Future<
+      ({
+        String staffId,
+        String uid,
+        String email,
+        bool alreadyLinked,
+        bool accountCreated,
+      })> provisionStaffAccount({
     required String staffId,
     required String email,
   }) async {
-    await FirebaseFunctions.instance
+    final normalizedEmail = email.trim().toLowerCase();
+    final result = await FirebaseFunctions.instance
         .httpsCallable('provisionStaffAccount')
-        .call({
+        .call<Map<Object?, Object?>>({
       'staffId': staffId,
-      'email': email.trim().toLowerCase(),
+      'email': normalizedEmail,
     });
+    final data = result.data;
+    return (
+      staffId: data['staffId'] as String? ?? staffId,
+      uid: data['uid'] as String? ?? '',
+      email: data['email'] as String? ?? normalizedEmail,
+      alreadyLinked: data['alreadyLinked'] == true,
+      accountCreated: data['accountCreated'] == true,
+    );
   }
 
   static Future<void> updateStaff({

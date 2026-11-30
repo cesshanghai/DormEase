@@ -9,10 +9,19 @@ import 'notices.dart';
 class NotificationsScreen extends StatefulWidget {
   final AppUser user;
   final String? currentRoomNumber;
+  final ValueChanged<int>? onNavigateTab;
+  final Stream<List<Bill>>? billsStream;
+  final Stream<List<Announcement>>? announcementsStream;
+  final Stream<List<Maintenance>>? maintenanceStream;
+
   const NotificationsScreen({
     super.key,
     required this.user,
     this.currentRoomNumber,
+    this.onNavigateTab,
+    this.billsStream,
+    this.announcementsStream,
+    this.maintenanceStream,
   });
 
   @override
@@ -27,17 +36,19 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
   @override
   Widget build(BuildContext context) {
     final generation = _streamGeneration;
+    final readStore = TenantNotificationReadStore.forUser(widget.user.uid);
     return Scaffold(
       appBar: AppBar(title: const Text('Notifications')),
       body: StreamBuilder<List<Bill>>(
         key: ValueKey('tenant-bills-$generation'),
-        stream: Db.tenantBills(widget.user.uid),
+        stream: widget.billsStream ?? Db.tenantBills(widget.user.uid),
         builder: (context, bSnap) => StreamBuilder<List<Announcement>>(
           key: ValueKey('tenant-announcements-$generation'),
-          stream: Db.announcements(),
+          stream: widget.announcementsStream ?? Db.announcements(),
           builder: (context, aSnap) => StreamBuilder<List<Maintenance>>(
             key: ValueKey('tenant-maintenance-$generation'),
-            stream: Db.tenantMaintenance(widget.user.uid),
+            stream:
+                widget.maintenanceStream ?? Db.tenantMaintenance(widget.user.uid),
             builder: (context, mSnap) {
               final billsLoading = !bSnap.hasData && !bSnap.hasError;
               final announcementsLoading = !aSnap.hasData && !aSnap.hasError;
@@ -54,12 +65,42 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
               );
               final hasError =
                   bSnap.hasError || aSnap.hasError || mSnap.hasError;
-              return Center(
-                child: ConstrainedBox(
-                  constraints: const BoxConstraints(maxWidth: 680),
-                  child: ListView(
-                    padding: const EdgeInsets.all(16),
-                    children: [
+              return AnimatedBuilder(
+                animation: readStore,
+                builder: (context, _) {
+                  final unread = readStore.unreadCount(notices);
+                  return Center(
+                    child: ConstrainedBox(
+                      constraints: const BoxConstraints(maxWidth: 680),
+                      child: ListView(
+                        padding: const EdgeInsets.all(16),
+                        children: [
+                          if (notices.isNotEmpty)
+                            Padding(
+                              padding: const EdgeInsets.only(bottom: 8),
+                              child: Row(
+                                children: [
+                                  Text(
+                                    unread > 0
+                                        ? '$unread unread'
+                                        : 'All notifications read',
+                                    style: const TextStyle(
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w600,
+                                      color: kTextSecondary,
+                                    ),
+                                  ),
+                                  const Spacer(),
+                                  if (unread > 0)
+                                    TextButton.icon(
+                                      onPressed: () => readStore.markAllRead(
+                                          notices.map((n) => n.id)),
+                                      icon: const Icon(Icons.done_all, size: 16),
+                                      label: const Text('Mark all as read'),
+                                    ),
+                                ],
+                              ),
+                            ),
                       if (bSnap.hasError)
                         _FeedError(
                           message: 'Billing notifications could not be loaded.',
@@ -127,38 +168,121 @@ class _NotificationsScreenState extends State<NotificationsScreen> {
                           ),
                         ),
                       for (final notice in notices)
-                        Padding(
-                          padding: const EdgeInsets.only(bottom: 4),
-                          child: Column(
-                            crossAxisAlignment: CrossAxisAlignment.start,
-                            children: [
-                              NoticeBox(
-                                icon: notice.icon,
-                                bg: notice.bg,
-                                fg: notice.fg,
-                                title: notice.title,
-                                body: notice.body,
-                              ),
-                              if (notice.time != null)
-                                Padding(
-                                  padding:
-                                      const EdgeInsets.only(left: 4, top: 4),
-                                  child: Text(
-                                    fmtDate(notice.time!),
-                                    style: const TextStyle(
-                                      fontSize: 11,
-                                      color: Colors.black45,
-                                    ),
-                                  ),
-                                ),
-                            ],
-                          ),
+                        _TenantNoticeTile(
+                          notice: notice,
+                          isRead: readStore.isRead(notice.id),
+                          onTap: () {
+                            readStore.markRead(notice.id);
+                            final tab = notice.destinationTab;
+                            if (tab != null && widget.onNavigateTab != null) {
+                              Navigator.pop(context);
+                              widget.onNavigateTab!(tab);
+                            }
+                          },
                         ),
                     ],
                   ),
                 ),
               );
+                },
+              );
             },
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _TenantNoticeTile extends StatelessWidget {
+  final Notice notice;
+  final bool isRead;
+  final VoidCallback onTap;
+
+  const _TenantNoticeTile({
+    required this.notice,
+    required this.isRead,
+    required this.onTap,
+  });
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 10),
+      child: Material(
+        color: isRead ? Colors.white : const Color(0xFFFFF8F9),
+        borderRadius: BorderRadius.circular(14),
+        child: InkWell(
+          onTap: onTap,
+          borderRadius: BorderRadius.circular(14),
+          child: Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: isRead ? kBorder : const Color(0xFFF3D0D8),
+              ),
+            ),
+            child: Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: notice.bg,
+                    borderRadius: BorderRadius.circular(10),
+                  ),
+                  child: Icon(notice.icon, color: notice.fg, size: 19),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        notice.title,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight:
+                              isRead ? FontWeight.w500 : FontWeight.w700,
+                          color: isRead ? Colors.black87 : kTextPrimary,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        notice.body,
+                        style: const TextStyle(
+                          fontSize: 13,
+                          color: kTextSecondary,
+                          height: 1.35,
+                        ),
+                      ),
+                      if (notice.time != null) ...[
+                        const SizedBox(height: 6),
+                        Text(
+                          fmtDate(notice.time!),
+                          style: const TextStyle(
+                            fontSize: 11,
+                            color: Colors.black45,
+                          ),
+                        ),
+                      ],
+                    ],
+                  ),
+                ),
+                if (!isRead)
+                  Container(
+                    margin: const EdgeInsets.only(top: 6, left: 8),
+                    width: 8,
+                    height: 8,
+                    decoration: const BoxDecoration(
+                      color: kMaroon,
+                      shape: BoxShape.circle,
+                    ),
+                  ),
+              ],
+            ),
           ),
         ),
       ),

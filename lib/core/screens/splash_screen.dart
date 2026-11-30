@@ -1,5 +1,6 @@
 import 'package:flutter/material.dart';
 
+import '../theme.dart';
 import '../widgets.dart';
 
 /// DormEase splash screen: logo pops in, then the name and tagline fade up.
@@ -52,64 +53,51 @@ class _DormSplashState extends State<DormSplash>
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      body: Container(
-        width: double.infinity,
-        height: double.infinity,
-        decoration: const BoxDecoration(
-          gradient: LinearGradient(
-            begin: Alignment.topLeft,
-            end: Alignment.bottomRight,
-            colors: [Color(0xFF2E0B14), Color(0xFF86173A)],
-          ),
-        ),
-        child: SafeArea(
+      backgroundColor: Colors.white,
+      body: SafeArea(
+        child: SizedBox(
+          width: double.infinity,
           child: Column(
+            crossAxisAlignment: CrossAxisAlignment.center,
             children: [
               const Spacer(flex: 5),
+              // ── Logo mark (animated pop-in) ────────────────────────────
               FadeTransition(
                 opacity: _logoFade,
                 child: ScaleTransition(
                   scale: _logoScale,
-                  child: Container(
-                    width: 104,
-                    height: 104,
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(30),
-                      boxShadow: const [
-                        BoxShadow(
-                            color: Color(0x55000000),
-                            blurRadius: 30,
-                            offset: Offset(0, 12)),
-                      ],
-                    ),
-                    child: const Center(
-                      child: DormEaseMark(
-                        color: Color(0xFF862846),
-                        size: 58,
-                      ),
-                    ),
+                  child: const DormEaseDMark(size: 96),
+                ),
+              ),
+              const SizedBox(height: 18),
+              // ── Wordmark ──────────────────────────────────────────────
+              FadeTransition(
+                opacity: _logoFade,
+                child: const Text(
+                  'DormEase',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: kMaroon,
+                    fontSize: 28,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: -0.5,
                   ),
                 ),
               ),
-              const SizedBox(height: 28),
+              const SizedBox(height: 10),
+              // ── Tagline ───────────────────────────────────────────────
               FadeTransition(
                 opacity: _textFade,
                 child: SlideTransition(
                   position: _textSlide,
-                  child: const Column(
-                    children: [
-                      Text('DormEase',
-                          style: TextStyle(
-                              color: Colors.white,
-                              fontSize: 34,
-                              fontWeight: FontWeight.w800,
-                              letterSpacing: 0.5)),
-                      SizedBox(height: 8),
-                      Text('A simpler way to run a dormitory',
-                          style: TextStyle(
-                              color: Color(0xB3FFFFFF), fontSize: 14)),
-                    ],
+                  child: const Text(
+                    'A simpler way to run a dormitory',
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: Color(0x99821D2A),
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
                   ),
                 ),
               ),
@@ -121,7 +109,7 @@ class _DormSplashState extends State<DormSplash>
                     width: 22,
                     height: 22,
                     child: CircularProgressIndicator(
-                        strokeWidth: 2.4, color: Color(0xCCFFFFFF)),
+                        strokeWidth: 2.4, color: kMaroon),
                   ),
                 ),
             ],
