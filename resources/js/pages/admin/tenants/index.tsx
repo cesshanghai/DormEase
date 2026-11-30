@@ -330,10 +330,14 @@ export default function TenantsIndex({ tenants, rooms, filters, summary, status,
                                     </td>
                                     <td className="px-5 py-4">
                                         {t.room ? (
-                                            <span className="text-xs px-2.5 py-1 rounded-md bg-neutral-100 text-neutral-700">
-                                                {t.room.room_number}
-                                                {t.bed_number ? ` · Bed ${t.bed_number}` : ''}
-                                            </span>
+                                            <div className="whitespace-nowrap">
+                                                <p className="font-medium text-neutral-900">{t.room.room_number}</p>
+                                                {t.bed_number && (
+                                                    <span className="mt-1 inline-block rounded-md bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-[#862846]">
+                                                        Bed {t.bed_number}
+                                                    </span>
+                                                )}
+                                            </div>
                                         ) : (
                                             <span className="text-neutral-400">Unassigned</span>
                                         )}

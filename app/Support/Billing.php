@@ -35,8 +35,8 @@ class Billing
         return self::isBillable($moveIn, $monthStart) ? $monthStart : $monthStart->copy()->addMonth();
     }
 
-    /** Grace period: no rent penalty until this many days after the due date (the 5th, for a bill due on the 1st). */
-    public const GRACE_DAYS = 5;
+    /** Grace period: no rent penalty up to this many days after the due date (4 days = through the 5th, for a bill due on the 1st). */
+    public const GRACE_DAYS = 4;
 
     /** Rent penalty for the first stretch after the grace period (up to 15 days after the due date). */
     public const LATE_FEE_FIRST = 100.00;
