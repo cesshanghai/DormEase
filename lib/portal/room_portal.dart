@@ -821,6 +821,14 @@ class _ApplyButton extends StatelessWidget {
       );
 }
 
+bool _isValidAnnouncementImageUrl(String? value) {
+  if (value == null || value.isEmpty) return false;
+  final uri = Uri.tryParse(value);
+  return uri != null &&
+      (uri.scheme == 'https' || uri.scheme == 'http') &&
+      uri.host.isNotEmpty;
+}
+
 class PortalAnnouncementsPage extends StatelessWidget {
   const PortalAnnouncementsPage({super.key});
 
@@ -918,39 +926,90 @@ class PortalAnnouncementsPage extends StatelessWidget {
                           border: Border.all(color: _kLine),
                           borderRadius: BorderRadius.circular(14),
                         ),
-                        child: Row(
+                        child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
-                            Container(
-                              width: 36,
-                              height: 36,
-                              decoration: const BoxDecoration(
-                                  color: _kRose, shape: BoxShape.circle),
-                              child: const Icon(Icons.campaign_outlined,
-                                  size: 18, color: _kMaroon),
-                            ),
-                            const SizedBox(width: 12),
-                            Expanded(
-                              child: Column(
-                                crossAxisAlignment: CrossAxisAlignment.start,
-                                children: [
-                                  Text(a.title,
-                                      style: const TextStyle(
-                                          fontWeight: FontWeight.w700,
-                                          fontSize: 14.5)),
-                                  if (a.postedAt != null)
-                                    Text(df.format(a.postedAt!),
-                                        style: const TextStyle(
-                                            fontSize: 11,
-                                            color: Colors.black38)),
-                                  const SizedBox(height: 6),
-                                  Text(a.message,
-                                      style: const TextStyle(
-                                          fontSize: 13.5,
-                                          color: Colors.black54,
-                                          height: 1.4)),
-                                ],
+                            if (_isValidAnnouncementImageUrl(a.imageUrl)) ...[
+                              InkWell(
+                                borderRadius: BorderRadius.circular(10),
+                                onTap: () => showImageDialog(
+                                    context, a.title, a.imageUrl),
+                                child: ClipRRect(
+                                  borderRadius: BorderRadius.circular(10),
+                                  child: AspectRatio(
+                                    aspectRatio: 16 / 9,
+                                    child: Image.network(
+                                      a.imageUrl!,
+                                      fit: BoxFit.cover,
+                                      loadingBuilder: (_, child, progress) =>
+                                          progress == null
+                                              ? child
+                                              : const ColoredBox(
+                                                  color: _kRose,
+                                                  child: Center(
+                                                    child: SizedBox(
+                                                      width: 22,
+                                                      height: 22,
+                                                      child:
+                                                          CircularProgressIndicator(
+                                                        strokeWidth: 2,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                ),
+                                      errorBuilder: (_, __, ___) =>
+                                          const ColoredBox(
+                                        color: _kRose,
+                                        child: Center(
+                                          child: Icon(
+                                            Icons.broken_image_outlined,
+                                            color: Colors.black38,
+                                            size: 28,
+                                          ),
+                                        ),
+                                      ),
+                                    ),
+                                  ),
+                                ),
                               ),
+                              const SizedBox(height: 12),
+                            ],
+                            Row(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Container(
+                                  width: 36,
+                                  height: 36,
+                                  decoration: const BoxDecoration(
+                                      color: _kRose, shape: BoxShape.circle),
+                                  child: const Icon(Icons.campaign_outlined,
+                                      size: 18, color: _kMaroon),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    children: [
+                                      Text(a.title,
+                                          style: const TextStyle(
+                                              fontWeight: FontWeight.w700,
+                                              fontSize: 14.5)),
+                                      if (a.postedAt != null)
+                                        Text(df.format(a.postedAt!),
+                                            style: const TextStyle(
+                                                fontSize: 11,
+                                                color: Colors.black38)),
+                                      const SizedBox(height: 6),
+                                      Text(a.message,
+                                          style: const TextStyle(
+                                              fontSize: 13.5,
+                                              color: Colors.black54,
+                                              height: 1.4)),
+                                    ],
+                                  ),
+                                ),
+                              ],
                             ),
                           ],
                         ),

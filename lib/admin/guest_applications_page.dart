@@ -424,6 +424,7 @@ class _GuestApplicationsPageState extends State<GuestApplicationsPage> {
                           ],
                         ),
                         const SizedBox(height: 4),
+                        const _ApplicationsDirectoryHeader(),
                         if (applications.isEmpty)
                           const _EmptyApplications()
                         else if (visibleApplications.isEmpty)
@@ -508,7 +509,7 @@ class _CountCard extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => AppCard(
-        padding: const EdgeInsets.all(16),
+        padding: const EdgeInsets.all(DmSpace.lg),
         child: Row(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
@@ -536,13 +537,13 @@ class _CountCard extends StatelessWidget {
             ),
             const SizedBox(width: 8),
             Container(
-              width: 34,
-              height: 34,
+              width: 40,
+              height: 40,
               decoration: BoxDecoration(
                 color: tone.withValues(alpha: .09),
                 borderRadius: BorderRadius.circular(DmRadius.control),
               ),
-              child: Icon(icon, size: 17, color: tone),
+              child: Icon(icon, size: 18, color: tone),
             ),
           ],
         ),
@@ -563,91 +564,221 @@ class _ApplicationCard extends StatelessWidget {
   Widget build(BuildContext context) {
     final status = _guestStatusLabels[application.status] ?? 'Needs review';
     final tone = guestApplicationStatusTone(application.status);
-    return Card(
-      key: ValueKey('guest-application-${application.id}'),
-      margin: const EdgeInsets.only(top: 12),
-      color: kSurface,
-      elevation: 0,
-      shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(DmRadius.card),
-        side: const BorderSide(color: kBorder),
-      ),
-      child: InkWell(
-        borderRadius: BorderRadius.circular(DmRadius.card),
+    final submittedDate = application.submittedAt == null
+        ? 'Date unavailable'
+        : DateFormat('MMM d, yyyy').format(application.submittedAt!);
+    final contactNumber = application.contactNumber.trim().isEmpty
+        ? 'Not provided'
+        : application.contactNumber.trim();
+
+    return Padding(
+      padding: const EdgeInsets.only(top: DmSpace.sm),
+      child: AppCard(
+        key: ValueKey('guest-application-${application.id}'),
+        padding: const EdgeInsets.all(DmSpace.md),
         onTap: onTap,
-        child: Padding(
-          padding: const EdgeInsets.all(18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  CircleAvatar(
-                    radius: 22,
-                    backgroundColor: kBrandTint,
-                    foregroundColor: kMaroon,
-                    child: Text(initials(application.fullName),
+        child: LayoutBuilder(
+          builder: (context, constraints) {
+            final wide = constraints.maxWidth >= 1084;
+            final identity = Row(
+              children: [
+                CircleAvatar(
+                  radius: 20,
+                  backgroundColor: kBrandTint,
+                  foregroundColor: kMaroon,
+                  child: Text(
+                    initials(application.fullName),
+                    style: const TextStyle(
+                        fontSize: 12, fontWeight: FontWeight.w700),
+                  ),
+                ),
+                const SizedBox(width: DmSpace.md),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        application.fullName,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                            fontSize: 13, fontWeight: FontWeight.w700)),
+                          color: kTextPrimary,
+                          fontSize: 14,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        application.email,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(
+                            color: kTextSecondary, fontSize: 12),
+                      ),
+                    ],
                   ),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(application.fullName,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: kTextPrimary,
-                                fontSize: 15,
-                                fontWeight: FontWeight.w700)),
-                        const SizedBox(height: 4),
-                        Text(application.email,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                                color: kTextSecondary, fontSize: 12.5)),
-                      ],
-                    ),
-                  ),
-                  if (isOpening)
-                    const SizedBox(
-                      width: 18,
-                      height: 18,
+                ),
+              ],
+            );
+            final statusValue = Align(
+              alignment: Alignment.centerLeft,
+              child: Pill(status, bg: tone.withValues(alpha: .09), fg: tone),
+            );
+            final contactValue = _ApplicationMeta(
+              icon: Icons.call_outlined,
+              text: contactNumber,
+            );
+            final submittedValue = _ApplicationMeta(
+              icon: Icons.schedule_outlined,
+              text: submittedDate,
+            );
+            final reviewButton = OutlinedButton.icon(
+              onPressed: isOpening ? null : onTap,
+              icon: isOpening
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
                       child: CircularProgressIndicator(strokeWidth: 2),
                     )
-                  else
-                    const Icon(Icons.chevron_right, color: kTextSecondary),
-                ],
+                  : const Icon(Icons.open_in_new_outlined, size: 14),
+              label: Text(isOpening ? 'Opening' : 'Review'),
+              style: OutlinedButton.styleFrom(
+                minimumSize: const Size(0, 32),
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                visualDensity: VisualDensity.compact,
+                textStyle:
+                    const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+                shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(8)),
               ),
-              const SizedBox(height: 14),
-              Wrap(
-                spacing: 10,
-                runSpacing: 8,
-                crossAxisAlignment: WrapCrossAlignment.center,
+            );
+
+            if (wide) {
+              return Row(
                 children: [
-                  Pill(status, bg: tone.withValues(alpha: .09), fg: tone),
-                  if (application.contactNumber.isNotEmpty)
-                    _ApplicationMeta(
-                        icon: Icons.call_outlined,
-                        text: application.contactNumber),
-                  _ApplicationMeta(
-                    icon: Icons.schedule_outlined,
-                    text: application.submittedAt == null
-                        ? 'Date unavailable'
-                        : DateFormat('MMM d, yyyy')
-                            .format(application.submittedAt!),
+                  Expanded(flex: 3, child: identity),
+                  const SizedBox(width: DmSpace.md),
+                  Expanded(flex: 2, child: statusValue),
+                  const SizedBox(width: DmSpace.md),
+                  Expanded(flex: 2, child: contactValue),
+                  const SizedBox(width: DmSpace.md),
+                  Expanded(flex: 2, child: submittedValue),
+                  const SizedBox(width: DmSpace.sm),
+                  SizedBox(
+                    width: 88,
+                    child: Align(
+                      alignment: Alignment.centerRight,
+                      child: reviewButton,
+                    ),
                   ),
                 ],
-              ),
-            ],
-          ),
+              );
+            }
+
+            return Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    Expanded(child: identity),
+                    const SizedBox(width: DmSpace.sm),
+                    reviewButton,
+                  ],
+                ),
+                const SizedBox(height: DmSpace.sm),
+                Wrap(
+                  spacing: DmSpace.lg,
+                  runSpacing: DmSpace.sm,
+                  children: [
+                    _ApplicationLabeledField(
+                        label: 'STATUS', child: statusValue),
+                    _ApplicationLabeledField(
+                        label: 'CONTACT NUMBER', child: contactValue),
+                    _ApplicationLabeledField(
+                        label: 'SUBMITTED', child: submittedValue),
+                  ],
+                ),
+              ],
+            );
+          },
         ),
       ),
     );
   }
+}
+
+class _ApplicationsDirectoryHeader extends StatelessWidget {
+  const _ApplicationsDirectoryHeader();
+
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+        builder: (context, constraints) {
+          if (constraints.maxWidth < 1108) return const SizedBox.shrink();
+          const style = TextStyle(
+            color: kTextSecondary,
+            fontSize: 10,
+            fontWeight: FontWeight.w700,
+            letterSpacing: .7,
+          );
+          return Container(
+            margin: const EdgeInsets.only(top: DmSpace.sm),
+            padding: const EdgeInsets.symmetric(
+                horizontal: DmSpace.md, vertical: DmSpace.sm),
+            decoration: BoxDecoration(
+              color: const Color(0xFFF9FAFB),
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: kBorder),
+            ),
+            child: const Row(
+              children: [
+                Expanded(flex: 3, child: Text('APPLICANT', style: style)),
+                SizedBox(width: DmSpace.md),
+                Expanded(flex: 2, child: Text('STATUS', style: style)),
+                SizedBox(width: DmSpace.md),
+                Expanded(flex: 2, child: Text('CONTACT NUMBER', style: style)),
+                SizedBox(width: DmSpace.md),
+                Expanded(flex: 2, child: Text('SUBMITTED', style: style)),
+                SizedBox(width: DmSpace.sm),
+                SizedBox(
+                  width: 88,
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: Text('ACTIONS', style: style),
+                  ),
+                ),
+              ],
+            ),
+          );
+        },
+      );
+}
+
+class _ApplicationLabeledField extends StatelessWidget {
+  final String label;
+  final Widget child;
+
+  const _ApplicationLabeledField({required this.label, required this.child});
+
+  @override
+  Widget build(BuildContext context) => SizedBox(
+        width: 190,
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              label,
+              style: const TextStyle(
+                color: kTextSecondary,
+                fontSize: 9.5,
+                fontWeight: FontWeight.w700,
+                letterSpacing: .55,
+              ),
+            ),
+            const SizedBox(height: DmSpace.xs),
+            child,
+          ],
+        ),
+      );
 }
 
 class _ApplicationMeta extends StatelessWidget {
@@ -657,12 +788,17 @@ class _ApplicationMeta extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => Row(
-        mainAxisSize: MainAxisSize.min,
         children: [
           Icon(icon, size: 15, color: kTextSecondary),
           const SizedBox(width: 5),
-          Text(text,
-              style: const TextStyle(color: kTextSecondary, fontSize: 12)),
+          Expanded(
+            child: Text(
+              text,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(color: kTextSecondary, fontSize: 12),
+            ),
+          ),
         ],
       );
 }
@@ -1285,12 +1421,19 @@ class _ApproveApplicationDialog extends StatefulWidget {
 class _ApproveApplicationDialogState extends State<_ApproveApplicationDialog> {
   String? _roomId;
   String? _bedspaceId;
+  String? _autoSelectedForRoomId;
   late DateTime _intendedMoveInDate;
 
   @override
   void initState() {
     super.initState();
     _intendedMoveInDate = GuestMoveInPolicy.manilaToday;
+    final preferredId = widget.application.preferredRoomId.trim();
+    if (preferredId.isNotEmpty &&
+        widget.rooms
+            .any((r) => r.id == preferredId && r.status == 'available')) {
+      _roomId = preferredId;
+    }
   }
 
   Room? get _room {
@@ -1300,9 +1443,25 @@ class _ApproveApplicationDialogState extends State<_ApproveApplicationDialog> {
     return null;
   }
 
+  String _roomLabel(Room room) {
+    final number = room.roomNumber.trim();
+    return number.toLowerCase().startsWith('room') ? number : 'Room $number';
+  }
+
+  String _positionLabel(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower == 'upper') return 'Upper';
+    if (lower == 'lower') return 'Lower';
+    return raw.trim();
+  }
+
   @override
   Widget build(BuildContext context) {
     final room = _room;
+    final prefRoom = widget.application.preferredRoomNumber.trim();
+    final prefPos = _positionLabel(widget.application.preferredPosition);
+    final hasPreference = prefRoom.isNotEmpty || prefPos.isNotEmpty;
+
     return AlertDialog(
       scrollable: true,
       title: const Text('Approve application'),
@@ -1311,6 +1470,57 @@ class _ApproveApplicationDialogState extends State<_ApproveApplicationDialog> {
           child: Column(mainAxisSize: MainAxisSize.min, children: [
             Text(
                 'Approval claims one bedspace and starts a seven-day applicant confirmation window. The applicant can choose their move-in date within that window. Approval does not activate a tenant or start billing.'),
+            if (hasPreference) ...[
+              const SizedBox(height: 12),
+              Container(
+                width: double.infinity,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+                decoration: BoxDecoration(
+                  color: kBrandTint,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: kMaroon.withValues(alpha: 0.25)),
+                ),
+                child: Row(
+                  children: [
+                    const Icon(Icons.bookmark_added_outlined,
+                        size: 18, color: kMaroon),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          const Text(
+                            'APPLICANT PREFERENCE',
+                            style: TextStyle(
+                              fontSize: 10,
+                              fontWeight: FontWeight.w700,
+                              letterSpacing: 0.6,
+                              color: kMaroonDark,
+                            ),
+                          ),
+                          const SizedBox(height: 2),
+                          Text(
+                            [
+                              if (prefRoom.isNotEmpty)
+                                prefRoom.toLowerCase().startsWith('room')
+                                    ? prefRoom
+                                    : 'Room $prefRoom',
+                              if (prefPos.isNotEmpty) prefPos,
+                            ].join(' · '),
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: kTextPrimary,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
             const SizedBox(height: 16),
             Align(
                 alignment: Alignment.centerLeft,
@@ -1336,16 +1546,24 @@ class _ApproveApplicationDialogState extends State<_ApproveApplicationDialog> {
                 )),
             DropdownButtonFormField<String>(
               initialValue: _roomId,
+              isExpanded: true,
               decoration: const InputDecoration(labelText: 'Assign room'),
               items: [
                 for (final item
                     in widget.rooms.where((item) => item.status == 'available'))
                   DropdownMenuItem(
-                      value: item.id, child: Text('Room ${item.roomNumber}'))
+                      value: item.id,
+                      child: Text(
+                        item.id == widget.application.preferredRoomId
+                            ? '${_roomLabel(item)} (Preferred)'
+                            : _roomLabel(item),
+                        overflow: TextOverflow.ellipsis,
+                      ))
               ],
               onChanged: (value) => setState(() {
                 _roomId = value;
                 _bedspaceId = null;
+                _autoSelectedForRoomId = null;
               }),
             ),
             if (room != null)
@@ -1369,24 +1587,54 @@ class _ApproveApplicationDialogState extends State<_ApproveApplicationDialog> {
                               space.status == BedspaceStatus.available)
                           .toList()
                       : <Bedspace>[];
-                  return DropdownButtonFormField<String>(
-                    initialValue:
-                        available.any((space) => space.id == _bedspaceId)
-                            ? _bedspaceId
-                            : null,
-                    decoration: InputDecoration(
-                        labelText: 'Specific bunk and position',
-                        helperText: occupancy.inventoryInitialized
-                            ? 'Only verified available spaces are selectable.'
-                            : 'Bedspace inventory is not initialized or needs review.'),
-                    items: [
-                      for (final space in available)
-                        DropdownMenuItem(
-                            value: space.id,
-                            child: Text(
-                                'Bunk ${space.bunkNumber} · ${space.position.name}'))
-                    ],
-                    onChanged: (value) => setState(() => _bedspaceId = value),
+                  final preferredPosLower =
+                      widget.application.preferredPosition.trim().toLowerCase();
+                  if (_bedspaceId == null &&
+                      _autoSelectedForRoomId != room.id &&
+                      available.isNotEmpty) {
+                    final matching = available
+                        .where(
+                            (space) => space.position.name == preferredPosLower)
+                        .firstOrNull;
+                    final target = matching ?? available.first;
+                    WidgetsBinding.instance.addPostFrameCallback((_) {
+                      if (!mounted || _roomId != room.id) return;
+                      if (_bedspaceId == null &&
+                          _autoSelectedForRoomId != room.id) {
+                        setState(() {
+                          _bedspaceId = target.id;
+                          _autoSelectedForRoomId = room.id;
+                        });
+                      }
+                    });
+                  }
+                  return Padding(
+                    padding: const EdgeInsets.only(top: 12),
+                    child: DropdownButtonFormField<String>(
+                      key: ValueKey('bedspace-${room.id}-$_bedspaceId'),
+                      initialValue:
+                          available.any((space) => space.id == _bedspaceId)
+                              ? _bedspaceId
+                              : null,
+                      isExpanded: true,
+                      decoration: InputDecoration(
+                          labelText: 'Specific bunk and position',
+                          helperText: occupancy.inventoryInitialized
+                              ? 'Preselected from applicant preference when available.'
+                              : 'Bedspace inventory is not initialized or needs review.'),
+                      items: [
+                        for (final space in available)
+                          DropdownMenuItem(
+                              value: space.id,
+                              child: Text(
+                                space.position.name == preferredPosLower
+                                    ? 'Bunk ${space.bunkNumber} · ${space.position.name} (Preferred)'
+                                    : 'Bunk ${space.bunkNumber} · ${space.position.name}',
+                                overflow: TextOverflow.ellipsis,
+                              ))
+                      ],
+                      onChanged: (value) => setState(() => _bedspaceId = value),
+                    ),
                   );
                 },
               ),

@@ -3,7 +3,7 @@ import 'package:intl/intl.dart';
 import '../core/models.dart';
 import '../core/widgets.dart';
 
-enum AdminNoticeType { payment, overdue, maintenance }
+enum AdminNoticeType { payment, overdue, maintenance, guestApplication }
 
 class AdminNotice {
   final String id, title, body;
@@ -32,11 +32,12 @@ String formatAdminRoomLabel(String? value) {
   return suffix.isEmpty ? 'Room —' : 'Room $suffix';
 }
 
-/// Builds live Admin notifications from bills and maintenance tickets using the
-/// existing three categories (payment, overdue, maintenance).
+/// Builds live Admin notifications from bills, maintenance tickets, and guest
+/// applications using the existing categories plus guestApplication.
 List<AdminNotice> buildAdminNotifications({
   required List<Bill> bills,
   required List<Maintenance> repairs,
+  List<GuestApplication> applications = const [],
   int limit = 20,
 }) {
   final out = <AdminNotice>[];
@@ -107,6 +108,24 @@ List<AdminNotice> buildAdminNotifications({
       summary,
       5,
       isVerification ? (m.completionSubmittedAt ?? m.createdAt) : m.createdAt,
+    ));
+  }
+
+  for (final app in applications) {
+    if (app.status != 'pending') continue;
+    final name = '${app.firstName} ${app.lastName}'.trim().isEmpty
+        ? 'An applicant'
+        : '${app.firstName} ${app.lastName}'.trim();
+    final roomLabel = app.preferredRoomNumber.isNotEmpty
+        ? formatAdminRoomLabel(app.preferredRoomNumber)
+        : 'No room preference';
+    out.add(AdminNotice(
+      'guest-${app.id}',
+      AdminNoticeType.guestApplication,
+      'New guest application: $name',
+      '$roomLabel · Pending review',
+      8, // Guest Applications page index
+      app.submittedAt,
     ));
   }
 

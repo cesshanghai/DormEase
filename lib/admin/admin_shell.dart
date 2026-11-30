@@ -80,6 +80,7 @@ class _AdminShellState extends State<AdminShell> {
 
   List<Bill> _bills = [];
   List<Maintenance> _repairs = [];
+  List<GuestApplication> _applications = [];
   final Set<String> _read = {};
   final List<StreamSubscription<dynamic>> _subs = [];
 
@@ -102,6 +103,13 @@ class _AdminShellState extends State<AdminShell> {
         debugPrint('AdminShell Db.allMaintenance() stream error: $error');
       }
     }));
+    _subs.add(Db.guestApplications().listen((v) {
+      if (mounted) setState(() => _applications = v);
+    }, onError: (error) {
+      if (kDebugMode) {
+        debugPrint('AdminShell Db.guestApplications() stream error: $error');
+      }
+    }));
   }
 
   @override
@@ -113,9 +121,12 @@ class _AdminShellState extends State<AdminShell> {
   }
 
   // ---------------------------------------------------------- notifications
-  /// Built from live data (nothing is stored), same three kinds as the Laravel bell.
-  List<AdminNotice> _notices() =>
-      buildAdminNotifications(bills: _bills, repairs: _repairs);
+  /// Built from live data (nothing is stored), same categories as the Laravel bell.
+  List<AdminNotice> _notices() => buildAdminNotifications(
+        bills: _bills,
+        repairs: _repairs,
+        applications: _applications,
+      );
 
   Widget _bell() {
     final items = _notices();
@@ -138,6 +149,11 @@ class _AdminShellState extends State<AdminShell> {
               DormEaseIcons.maintenance,
               const Color(0xFF0284C7),
               const Color(0xFFF0F9FF)
+            ),
+          AdminNoticeType.guestApplication => (
+              Icons.assignment_ind_outlined,
+              const Color(0xFF7C3AED),
+              const Color(0xFFF5F3FF)
             ),
         };
 
@@ -511,7 +527,7 @@ class _AdminShellState extends State<AdminShell> {
                           padding: const EdgeInsets.only(bottom: 3),
                           child: Material(
                             color: _index == item.index
-                                ? kBrandTint
+                                ? Colors.white
                                 : Colors.transparent,
                             borderRadius:
                                 BorderRadius.circular(DmRadius.control),

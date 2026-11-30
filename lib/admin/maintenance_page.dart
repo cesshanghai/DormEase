@@ -215,7 +215,7 @@ class _MaintenancePageState extends State<MaintenancePage> {
               eyebrowIcon: Icons.apartment_outlined,
               title: 'Maintenance Requests',
               subtitle: 'Resolve room issues and repairs submitted by tenants.',
-              action: HeroGradientButton(
+              action: HeroButton(
                 label: 'Log Work Order',
                 icon: Icons.add,
                 onPressed: _logWorkOrder,
@@ -429,45 +429,58 @@ class _MaintenancePageState extends State<MaintenancePage> {
       String title, Color dot, String caption, List<Maintenance> items,
       {Widget? footer}) {
     return Container(
-      padding: const EdgeInsets.all(16),
+      padding: const EdgeInsets.all(14),
       decoration: BoxDecoration(
-          color: Colors.white,
+          color: const Color(0xFFF9FAFB),
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: kLineColor)),
+          border: Border.all(color: kBorder)),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          Row(children: [
-            Container(
-                width: 8,
-                height: 8,
-                decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
-            const SizedBox(width: 8),
-            Text(title,
-                style:
-                    const TextStyle(fontWeight: FontWeight.w700, fontSize: 14)),
-            const SizedBox(width: 8),
-            Container(
-              padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
-              decoration: BoxDecoration(
-                  color: dot.withAlpha(28),
-                  borderRadius: BorderRadius.circular(10)),
-              child: Text('${items.length}',
-                  style: TextStyle(
-                      fontSize: 11, color: dot, fontWeight: FontWeight.w700)),
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(10),
+              border: Border.all(color: kBorder),
             ),
-            const Spacer(),
-            Text(caption,
-                style: const TextStyle(
-                    fontSize: 10, color: Colors.black38, letterSpacing: 0.6)),
-          ]),
-          const SizedBox(height: 14),
+            child: Row(children: [
+              Container(
+                  width: 8,
+                  height: 8,
+                  decoration: BoxDecoration(color: dot, shape: BoxShape.circle)),
+              const SizedBox(width: 8),
+              Text(title,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w700,
+                      fontSize: 14,
+                      color: kTextPrimary)),
+              const SizedBox(width: 8),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 1),
+                decoration: BoxDecoration(
+                    color: dot.withAlpha(24),
+                    borderRadius: BorderRadius.circular(10)),
+                child: Text('${items.length}',
+                    style: TextStyle(
+                        fontSize: 11, color: dot, fontWeight: FontWeight.w700)),
+              ),
+              const Spacer(),
+              Text(caption,
+                  style: const TextStyle(
+                      fontSize: 10,
+                      fontWeight: FontWeight.w600,
+                      color: kTextSecondary,
+                      letterSpacing: 0.6)),
+            ]),
+          ),
+          const SizedBox(height: 12),
           if (items.isEmpty)
             const Padding(
-                padding: EdgeInsets.symmetric(vertical: 26),
+                padding: EdgeInsets.symmetric(vertical: 28),
                 child: Center(
                     child: Text('No requests here.',
-                        style: TextStyle(fontSize: 12, color: Colors.black45))))
+                        style: TextStyle(fontSize: 12.5, color: kTextSecondary))))
           else
             for (final m in items)
               Padding(
@@ -488,10 +501,13 @@ class _MaintenancePageState extends State<MaintenancePage> {
       decoration: BoxDecoration(
         color: Colors.white,
         borderRadius: BorderRadius.circular(12),
-        border: Border.all(color: urgent ? _kRose.withAlpha(120) : kLineColor),
+        border: Border.all(
+          color: urgent ? _kRose.withAlpha(115) : kBorder,
+          width: urgent ? 1.2 : 1,
+        ),
         boxShadow: const [
           BoxShadow(
-              color: Color(0x0A000000), blurRadius: 6, offset: Offset(0, 2))
+              color: Color(0x08000000), blurRadius: 8, offset: Offset(0, 2))
         ],
       ),
       child: Column(
@@ -502,91 +518,174 @@ class _MaintenancePageState extends State<MaintenancePage> {
                 style: const TextStyle(
                     fontSize: 11,
                     fontWeight: FontWeight.w700,
-                    color: Colors.black45,
-                    letterSpacing: 0.4)),
+                    color: kTextSecondary,
+                    letterSpacing: 0.5)),
+            const SizedBox(width: 8),
+            _statusPill(m),
             const Spacer(),
             Pill(
               m.priority.toUpperCase(),
-              bg: urgent ? const Color(0xFFFFE4E6) : const Color(0xFFF1F3F5),
-              fg: urgent ? _kRose : const Color(0xFF52616B),
+              bg: urgent ? const Color(0xFFFFE4E6) : const Color(0xFFF1F5F9),
+              fg: urgent ? _kRose : const Color(0xFF475569),
             ),
           ]),
-          const SizedBox(height: 6),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: _statusPill(m),
-          ),
-          const SizedBox(height: 8),
-          Align(
-              alignment: Alignment.centerLeft,
-              child: _CatChip(
+          const SizedBox(height: 10),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              _CatChip(
                   label: m.category,
                   icon: cs.icon,
                   color: cs.color,
-                  dense: true)),
-          const SizedBox(height: 8),
+                  dense: true),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+                decoration: BoxDecoration(
+                  color: const Color(0xFFF8FAFC),
+                  borderRadius: BorderRadius.circular(8),
+                  border: Border.all(color: kBorder),
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    const Icon(Icons.meeting_room_outlined,
+                        size: 13, color: kTextSecondary),
+                    const SizedBox(width: 4),
+                    Text(
+                      _roomLabel(m.roomNumber),
+                      style: const TextStyle(
+                        fontSize: 11.5,
+                        fontWeight: FontWeight.w600,
+                        color: kTextPrimary,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+          const SizedBox(height: 10),
           Text(m.description.isEmpty ? '—' : m.description,
               maxLines: 3,
               overflow: TextOverflow.ellipsis,
-              style: const TextStyle(fontSize: 13, height: 1.35)),
+              style: const TextStyle(
+                  fontSize: 13.5, height: 1.4, color: kTextPrimary)),
+          if (m.photoUrl != null) ...[
+            const SizedBox(height: 10),
+            InkWell(
+              borderRadius: BorderRadius.circular(10),
+              onTap: () => showImageDialog(
+                  context, '${m.ticket} · ${m.category}', m.photoUrl),
+              child: ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: Stack(
+                  children: [
+                    SizedBox(
+                      width: double.infinity,
+                      height: 128,
+                      child: Image.network(
+                        m.photoUrl!,
+                        fit: BoxFit.cover,
+                        loadingBuilder: (_, child, progress) => progress == null
+                            ? child
+                            : const ColoredBox(
+                                color: kBrandTint,
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 22,
+                                    height: 22,
+                                    child: CircularProgressIndicator(
+                                        strokeWidth: 2),
+                                  ),
+                                ),
+                              ),
+                        errorBuilder: (_, __, ___) => const ColoredBox(
+                          color: kBrandTint,
+                          child: Center(
+                            child: Icon(Icons.broken_image_outlined,
+                                color: kTextSecondary),
+                          ),
+                        ),
+                      ),
+                    ),
+                    Positioned(
+                      right: 8,
+                      bottom: 8,
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 8, vertical: 4),
+                        decoration: BoxDecoration(
+                          color: const Color(0xAA000000),
+                          borderRadius: BorderRadius.circular(999),
+                        ),
+                        child: const Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Icon(Icons.zoom_in, size: 13, color: Colors.white),
+                            SizedBox(width: 4),
+                            Text(
+                              'View photo',
+                              style: TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: Colors.white,
+                              ),
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
           const SizedBox(height: 10),
           Row(children: [
-            const Icon(Icons.meeting_room_outlined,
-                size: 14, color: Colors.black45),
-            const SizedBox(width: 5),
-            Expanded(
-                child: Text(_roomLabel(m.roomNumber),
-                    style: const TextStyle(
-                        fontSize: 12, fontWeight: FontWeight.w600),
-                    overflow: TextOverflow.ellipsis)),
-          ]),
-          const SizedBox(height: 4),
-          Row(children: [
-            const Icon(Icons.person_outline, size: 14, color: Colors.black45),
+            const Icon(Icons.person_outline, size: 14, color: kTextSecondary),
             const SizedBox(width: 5),
             Expanded(
               child: Text(
                 m.createdAt == null
                     ? reporter
                     : '$reporter · ${fmtDate(m.createdAt!)}',
-                style: const TextStyle(fontSize: 11.5, color: Colors.black54),
+                style: const TextStyle(fontSize: 11.5, color: kTextSecondary),
                 overflow: TextOverflow.ellipsis,
               ),
             ),
           ]),
           if (m.assignedName != null) ...[
-            const SizedBox(height: 4),
-            Row(children: [
-              const Icon(Icons.engineering_outlined,
-                  size: 14, color: Color(0xFF0284C7)),
-              const SizedBox(width: 5),
-              Expanded(
-                  child: Text('Assigned to ${m.assignedName}',
-                      style: const TextStyle(
-                          fontSize: 11.5, color: Color(0xFF0284C7)),
-                      overflow: TextOverflow.ellipsis)),
-            ]),
+            const SizedBox(height: 6),
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: const Color(0xFFEFF8FF),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Row(mainAxisSize: MainAxisSize.min, children: [
+                const Icon(Icons.engineering_outlined,
+                    size: 13, color: Color(0xFF0369A1)),
+                const SizedBox(width: 5),
+                Flexible(
+                    child: Text('Assigned to ${m.assignedName}',
+                        style: const TextStyle(
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w600,
+                            color: Color(0xFF0369A1)),
+                        overflow: TextOverflow.ellipsis)),
+              ]),
+            ),
           ],
-          const SizedBox(height: 8),
-          const Divider(height: 1, color: kLineColor),
+          const SizedBox(height: 10),
+          const Divider(height: 1, color: Color(0xFFF1F5F9)),
           const SizedBox(height: 4),
           Row(children: [
-            if (m.photoUrl != null)
-              InkWell(
-                onTap: () => showImageDialog(
-                    context, '${m.ticket} · ${m.category}', m.photoUrl),
-                child: const Padding(
-                  padding: EdgeInsets.symmetric(vertical: 6, horizontal: 2),
-                  child: Row(mainAxisSize: MainAxisSize.min, children: [
-                    Icon(Icons.image_outlined, size: 15, color: kMaroon),
-                    SizedBox(width: 4),
-                    Text('Photo',
-                        style: TextStyle(
-                            fontSize: 12,
-                            color: kMaroon,
-                            fontWeight: FontWeight.w600)),
-                  ]),
-                ),
+            if (m.photoUrl == null)
+              const Text(
+                'No photo attached',
+                style: TextStyle(fontSize: 11, color: Colors.black38),
               ),
             const Spacer(),
             if (m.status == 'pending_admin_verification')

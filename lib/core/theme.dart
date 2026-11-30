@@ -1,16 +1,16 @@
 import 'package:flutter/material.dart';
 
-// DormEase brand reds: a clear red primary, a deeper accessible accent, and
+// DormEase brand reds: a rich deep burgundy primary, a darker wine accent, and
 // a restrained warm tint for selected and supporting surfaces.
-const kMaroon = Color(0xFFB82435);
-const kMaroonDark = Color(0xFF821D2A);
-const kBrandRedLight = Color(0xFFD74A53);
+const kMaroon = Color(0xFF7D1938);
+const kMaroonDark = Color(0xFF5B0E26);
+const kBrandRedLight = Color(0xFF962348);
 const kBg = Color(0xFFF8F8F8);
 const kSurface = Color(0xFFFFFFFF);
 const kBorder = Color(0xFFE5E7EB);
 const kTextPrimary = Color(0xFF1F2937);
 const kTextSecondary = Color(0xFF667085);
-const kBrandTint = Color(0xFFFCEBED);
+const kBrandTint = Color(0xFFFBF0F3);
 const kSuccess = Color(0xFF15803D);
 const kSuccessSurface = Color(0xFFECFDF3);
 const kWarning = Color(0xFFB45309);

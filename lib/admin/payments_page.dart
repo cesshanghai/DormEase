@@ -491,8 +491,10 @@ class _PaymentsPageState extends State<PaymentsPage> {
           crossAxisAlignment: CrossAxisAlignment.start,
           mainAxisSize: MainAxisSize.min,
           children: [
-            _MiniChip('${overdue.length} unpaid past due · ${money(overdueSum)}',
-                const Color(0xFFFFE4E6), const Color(0xFFBE123C)),
+            _MiniChip(
+                '${overdue.length} unpaid past due · ${money(overdueSum)}',
+                const Color(0xFFFFE4E6),
+                const Color(0xFFBE123C)),
             const SizedBox(height: 6),
             _MiniChip('${paidLate.length} paid late', const Color(0xFFFEF3C7),
                 const Color(0xFFB45309)),
@@ -615,8 +617,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
           border: Border.all(color: kBorder),
         ),
         child: Row(mainAxisSize: MainAxisSize.min, children: [
-          const Icon(Icons.calendar_today_outlined,
-              size: 16, color: kMaroon),
+          const Icon(Icons.calendar_today_outlined, size: 16, color: kMaroon),
           const SizedBox(width: 9),
           Text(
             fmtMonth(_view),
@@ -665,14 +666,15 @@ class _PaymentsPageState extends State<PaymentsPage> {
   // ------------------------------------------------------------------ table
   // Grouped column flex: tenant & room, bill summary, payment & due, status, proof, actions.
   // Narrow layouts scroll horizontally or switch to cards instead of compressing cells.
-  static const _flex = [22, 28, 15, 15, 13, 11];
+  static const _flex = [23, 25, 16, 15, 11, 14];
 
   Widget _table(List<Bill> slice, int total, int page, int pages,
       Map<String, Tenant> byId, List<Tenant> tenants, List<Bill> all) {
     Widget cell(int i, Widget child, {bool last = false}) => Expanded(
           flex: _flex[i],
           child: Padding(
-            padding: EdgeInsets.only(right: last ? 0 : 16),
+            // Align the final header and its row controls on the same inset.
+            padding: EdgeInsets.only(right: last ? 12 : 16),
             child: child,
           ),
         );
@@ -683,7 +685,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
             text.toUpperCase(),
             textAlign: right ? TextAlign.right : TextAlign.left,
             style: const TextStyle(
-              fontSize: 11,
+              fontSize: 12,
               color: kTextSecondary,
               letterSpacing: 0.6,
               fontWeight: FontWeight.w700,
@@ -725,8 +727,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                         SizedBox(width: 6),
                         Text(
                           'Scroll horizontally to view all columns and actions',
-                          style:
-                              TextStyle(fontSize: 12, color: kTextSecondary),
+                          style: TextStyle(fontSize: 12, color: kTextSecondary),
                         ),
                       ],
                     ),
@@ -786,7 +787,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
             const SizedBox(height: 10),
             Text(
               total == 0 && _search.trim().isEmpty && _filter == 'all'
-                  ? 'No bills with a due date in this month.'
+                  ? 'No bills are due in ${fmtMonth(_view)}. Choose another billing period above to review earlier records.'
                   : 'No bills match the current search or filters.',
               textAlign: TextAlign.center,
               style: const TextStyle(color: kTextSecondary, fontSize: 13.5),
@@ -917,22 +918,55 @@ class _PaymentsPageState extends State<PaymentsPage> {
           const SizedBox(height: 4),
           Align(
             alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: _loadingPaymentHistory.contains(bill.id)
-                  ? null
-                  : () => _showPaymentHistory(bill),
-              icon: _loadingPaymentHistory.contains(bill.id)
-                  ? const SizedBox(
-                      width: 14,
-                      height: 14,
-                      child: CircularProgressIndicator(strokeWidth: 2))
-                  : const Icon(Icons.history, size: 16),
-              label: Text(_loadingPaymentHistory.contains(bill.id)
-                  ? 'Loading history'
-                  : 'Payment history'),
+            child: Wrap(
+              spacing: 4,
+              runSpacing: 2,
+              children: [
+                _billSummaryAction(
+                  icon: Icons.receipt_long_outlined,
+                  label: 'View details',
+                  onPressed: () => _showBillDetails(bill),
+                ),
+                _billSummaryAction(
+                  icon: Icons.history,
+                  label: _loadingPaymentHistory.contains(bill.id)
+                      ? 'Loading history...'
+                      : 'Payment history',
+                  onPressed: _loadingPaymentHistory.contains(bill.id)
+                      ? null
+                      : () => _showPaymentHistory(bill),
+                  loading: _loadingPaymentHistory.contains(bill.id),
+                ),
+              ],
             ),
           ),
         ]),
+      );
+
+  Widget _billSummaryAction({
+    required IconData icon,
+    required String label,
+    required VoidCallback? onPressed,
+    bool loading = false,
+  }) =>
+      TextButton.icon(
+        onPressed: onPressed,
+        icon: loading
+            ? const SizedBox(
+                width: 13,
+                height: 13,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : Icon(icon, size: 14),
+        label: Text(label),
+        style: TextButton.styleFrom(
+          padding: const EdgeInsets.symmetric(horizontal: 8),
+          minimumSize: const Size(0, 28),
+          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          visualDensity: VisualDensity.compact,
+          textStyle:
+              const TextStyle(fontSize: 12.5, fontWeight: FontWeight.w600),
+        ),
       );
 
   Widget _balanceLine(String label, String amount, {bool prominent = false}) =>
@@ -968,6 +1002,46 @@ class _PaymentsPageState extends State<PaymentsPage> {
                   color: kTextPrimary)),
         ],
       );
+
+  Widget _paymentAction({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback? onPressed,
+    Color? color,
+  }) {
+    final enabledColor = color ?? const Color(0xFF475467);
+    final foreground =
+        onPressed == null ? const Color(0xFFB8C0CC) : enabledColor;
+    final borderColor = color == const Color(0xFF9A3412)
+        ? const Color(0xFFFECACA)
+        : const Color(0xFFE5E7EB);
+    return Tooltip(
+      message: tooltip,
+      child: Semantics(
+        button: true,
+        label: tooltip,
+        enabled: onPressed != null,
+        child: Material(
+          color: Colors.white,
+          borderRadius: BorderRadius.circular(8),
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 34,
+              height: 34,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                border: Border.all(color: borderColor),
+                borderRadius: BorderRadius.circular(8),
+              ),
+              child: Icon(icon, size: 17, color: foreground),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
 
   Widget _paymentActions(Bill bill, List<Tenant> tenants, List<Bill> all) {
     final canPerformPaymentAction =
@@ -1008,12 +1082,12 @@ class _PaymentsPageState extends State<PaymentsPage> {
                 child: CircularProgressIndicator(strokeWidth: 2)),
           ),
         if (canRemind)
-          ActionIcon(
+          _paymentAction(
               icon: Icons.send_outlined,
               tooltip: 'Send reminder',
               color: const Color(0xFFD97706),
               onPressed: actionBusy ? null : () => _remind(bill)),
-        ActionIcon(
+        _paymentAction(
           icon: bill.isSettled
               ? Icons.history_outlined
               : bill.state == BillState.awaiting
@@ -1029,7 +1103,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
           onPressed: primaryAction,
         ),
         if (canCancel)
-          ActionIcon(
+          _paymentAction(
               icon: Icons.block_outlined,
               tooltip: 'Cancel bill',
               color: const Color(0xFF9A3412),
@@ -1051,7 +1125,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
         color: Colors.white,
         border: isFirst ? null : const Border(top: BorderSide(color: kBorder)),
       ),
-      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 16),
+      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 18),
       child: Row(
         crossAxisAlignment: CrossAxisAlignment.center,
         children: [
@@ -1061,7 +1135,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
             Row(
               crossAxisAlignment: CrossAxisAlignment.center,
               children: [
-                InitialsAvatar(b.tenantName, size: 38),
+                InitialsAvatar(b.tenantName, size: 42),
                 const SizedBox(width: 12),
                 Expanded(
                   child: Column(
@@ -1073,7 +1147,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 13.5,
+                          fontSize: 15,
                           fontWeight: FontWeight.w700,
                           color: kTextPrimary,
                         ),
@@ -1084,7 +1158,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: const TextStyle(
-                          fontSize: 12,
+                          fontSize: 13,
                           color: kTextSecondary,
                         ),
                       ),
@@ -1105,7 +1179,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
-                              fontSize: 11.5,
+                              fontSize: 12.5,
                               fontWeight: FontWeight.w600,
                               color: currentRoom != null
                                   ? kMaroonDark
@@ -1125,7 +1199,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
           cell(
             1,
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
               decoration: BoxDecoration(
                 color: const Color(0xFFFAFAFA),
                 borderRadius: BorderRadius.circular(10),
@@ -1140,7 +1214,8 @@ class _PaymentsPageState extends State<PaymentsPage> {
                       padding: EdgeInsets.only(bottom: 8),
                       child: Text(
                         'This bill has an unsupported status. The proof is read-only here; resolve the bill data before verifying or rejecting it.',
-                        style: TextStyle(fontSize: 12, color: Color(0xFF4B5563)),
+                        style:
+                            TextStyle(fontSize: 12, color: Color(0xFF4B5563)),
                       ),
                     ),
                   Row(
@@ -1151,7 +1226,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: const TextStyle(
-                            fontSize: 12.5,
+                            fontSize: 14,
                             fontWeight: FontWeight.w600,
                             color: kTextPrimary,
                           ),
@@ -1162,7 +1237,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                         'Paid ${money(b.rentPaid)}',
                         maxLines: 1,
                         style: const TextStyle(
-                          fontSize: 12.5,
+                          fontSize: 14,
                           fontWeight: FontWeight.w600,
                           color: Color(0xFF059669),
                         ),
@@ -1178,7 +1253,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
                           style: TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             color: b.rentOutstanding > 0
                                 ? const Color(0xFF9A3412)
                                 : kTextSecondary,
@@ -1190,7 +1265,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                         'Late fee: ${money(b.lateFeeOutstanding)}',
                         maxLines: 1,
                         style: TextStyle(
-                          fontSize: 12,
+                          fontSize: 13,
                           color: b.lateFeeOutstanding > 0
                               ? const Color(0xFFD97706)
                               : kTextSecondary,
@@ -1198,74 +1273,59 @@ class _PaymentsPageState extends State<PaymentsPage> {
                       ),
                     ],
                   ),
-                  const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 6),
-                    child: Divider(height: 1, color: Color(0xFFE5E7EB)),
-                  ),
-                  Row(
-                    children: [
-                      const Expanded(
-                        child: Text(
-                          'Total outstanding',
-                          style: TextStyle(
-                            fontSize: 12.5,
-                            fontWeight: FontWeight.w600,
-                            color: kTextPrimary,
-                          ),
-                        ),
-                      ),
-                      Text(
-                        money(b.outstandingBalance),
-                        style: TextStyle(
-                          fontSize: 14,
-                          fontWeight: FontWeight.w700,
-                          color: hasOutstanding
-                              ? kMaroonDark
-                              : const Color(0xFF475569),
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 4),
-                  Row(
-                    children: [
-                      if (b.periodStart != null && b.periodEnd != null)
-                        Expanded(
+                  Container(
+                    margin: const EdgeInsets.only(top: 10, bottom: 5),
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: hasOutstanding
+                          ? const Color(0xFFFFF1F2)
+                          : const Color(0xFFF3F4F6),
+                      borderRadius: BorderRadius.circular(8),
+                    ),
+                    child: Row(
+                      children: [
+                        const Expanded(
                           child: Text(
-                            'Period ${b.periodStart} – ${b.periodEnd}',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              fontSize: 11,
-                              color: kTextSecondary,
+                            'Total outstanding',
+                            style: TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w700,
+                              color: kTextPrimary,
                             ),
                           ),
-                        )
-                      else
-                        const Spacer(),
-                      TextButton.icon(
+                        ),
+                        Text(
+                          money(b.outstandingBalance),
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w700,
+                            color: hasOutstanding
+                                ? kMaroonDark
+                                : const Color(0xFF475569),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 2,
+                    children: [
+                      _billSummaryAction(
+                        icon: Icons.receipt_long_outlined,
+                        label: 'View details',
+                        onPressed: () => _showBillDetails(b),
+                      ),
+                      _billSummaryAction(
+                        icon: Icons.history,
+                        label: _loadingPaymentHistory.contains(b.id)
+                            ? 'Loading history...'
+                            : 'Payment history',
                         onPressed: _loadingPaymentHistory.contains(b.id)
                             ? null
                             : () => _showPaymentHistory(b),
-                        icon: _loadingPaymentHistory.contains(b.id)
-                            ? const SizedBox(
-                                width: 12,
-                                height: 12,
-                                child:
-                                    CircularProgressIndicator(strokeWidth: 2),
-                              )
-                            : const Icon(Icons.history, size: 13.5),
-                        label: Text(_loadingPaymentHistory.contains(b.id)
-                            ? 'Loading...'
-                            : 'History'),
-                        style: TextButton.styleFrom(
-                          padding: const EdgeInsets.symmetric(horizontal: 6),
-                          minimumSize: const Size(0, 22),
-                          tapTargetSize: MaterialTapTargetSize.shrinkWrap,
-                          visualDensity: VisualDensity.compact,
-                          textStyle: const TextStyle(
-                              fontSize: 11.5, fontWeight: FontWeight.w600),
-                        ),
+                        loading: _loadingPaymentHistory.contains(b.id),
                       ),
                     ],
                   ),
@@ -1284,7 +1344,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                 Text(
                   fmtDate(b.dueDate),
                   style: const TextStyle(
-                    fontSize: 13,
+                    fontSize: 14,
                     fontWeight: FontWeight.w600,
                     color: kTextPrimary,
                   ),
@@ -1294,7 +1354,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                   Text(
                     '${b.overdueDays} day${b.overdueDays == 1 ? '' : 's'} overdue',
                     style: const TextStyle(
-                      fontSize: 12,
+                      fontSize: 13,
                       fontWeight: FontWeight.w600,
                       color: Color(0xFFD97706),
                     ),
@@ -1304,7 +1364,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                 b.paymentMethod == null
                     ? const Text(
                         'Method: —',
-                        style: TextStyle(fontSize: 12, color: kTextSecondary),
+                        style: TextStyle(fontSize: 13, color: kTextSecondary),
                       )
                     : Container(
                         padding: const EdgeInsets.symmetric(
@@ -1316,7 +1376,7 @@ class _PaymentsPageState extends State<PaymentsPage> {
                         child: Text(
                           b.paymentMethod!,
                           style: const TextStyle(
-                            fontSize: 12,
+                            fontSize: 13,
                             fontWeight: FontWeight.w600,
                             color: kTextPrimary,
                           ),
@@ -1370,19 +1430,54 @@ class _PaymentsPageState extends State<PaymentsPage> {
       }
     }
     return Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          Pill('● ${b.state.label}', bg: b.state.bg, fg: b.state.fg),
-          if (caption != null)
-            Padding(
-                padding: const EdgeInsets.only(top: 5, left: 4),
-                child: Text(caption,
-                    style: TextStyle(
-                        fontSize: 11.5,
-                        fontWeight: FontWeight.w500,
-                        color: captionColor))),
-        ]);
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: b.state.bg,
+            borderRadius: BorderRadius.circular(8),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Container(
+                width: 7,
+                height: 7,
+                decoration:
+                    BoxDecoration(color: b.state.fg, shape: BoxShape.circle),
+              ),
+              const SizedBox(width: 7),
+              Flexible(
+                child: Text(
+                  b.state.label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: b.state.fg,
+                    fontSize: 12.5,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        if (caption != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 6, left: 2),
+            child: Text(
+              caption,
+              style: TextStyle(
+                fontSize: 12.5,
+                fontWeight: FontWeight.w600,
+                color: captionColor,
+              ),
+            ),
+          ),
+      ],
+    );
   }
 
   Widget _proof(Bill b, Tenant? t) {
@@ -1429,11 +1524,122 @@ class _PaymentsPageState extends State<PaymentsPage> {
     if (b.state == BillState.awaiting && b.proofUrl != null) {
       return link('Review Proof', Icons.fact_check_outlined, () => _review(b));
     }
-    return const Text('No receipt submitted',
-        style: TextStyle(color: kTextSecondary, fontSize: 12));
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
+      decoration: BoxDecoration(
+        color: const Color(0xFFF9FAFB),
+        border: Border.all(color: kBorder),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: const Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(Icons.receipt_long_outlined, size: 15, color: kTextSecondary),
+          SizedBox(width: 7),
+          Text('No receipt',
+              style: TextStyle(
+                  color: kTextSecondary,
+                  fontSize: 12.5,
+                  fontWeight: FontWeight.w500)),
+        ],
+      ),
+    );
   }
 
   // ------------------------------------------------------------------ actions
+  Future<void> _showBillDetails(Bill bill) => showDialog<void>(
+        context: context,
+        builder: (context) => AlertDialog(
+          backgroundColor: Colors.white,
+          surfaceTintColor: Colors.transparent,
+          title: const Text('Bill details'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(bill.tenantName,
+                      style: const TextStyle(
+                          fontSize: 16,
+                          fontWeight: FontWeight.w700,
+                          color: kTextPrimary)),
+                  const SizedBox(height: 4),
+                  Text(
+                    'Room ${bill.roomNumber} · ${bill.month}',
+                    style: const TextStyle(fontSize: 13, color: kTextSecondary),
+                  ),
+                  const SizedBox(height: 14),
+                  _status(bill),
+                  const SizedBox(height: 16),
+                  _billDetailLine('Rent', money(bill.amount)),
+                  _billDetailLine('Rent paid', money(bill.rentPaid)),
+                  _billDetailLine('Rent balance', money(bill.rentOutstanding)),
+                  _billDetailLine('Late fee', money(bill.lateFee)),
+                  _billDetailLine('Late fee paid', money(bill.lateFeePaid)),
+                  _billDetailLine(
+                      'Late fee remaining', money(bill.lateFeeOutstanding)),
+                  const Divider(height: 20),
+                  _billDetailLine(
+                    'Total outstanding',
+                    money(bill.outstandingBalance),
+                    prominent: true,
+                  ),
+                  const SizedBox(height: 14),
+                  _billDetailLine('Due date', fmtDate(bill.dueDate)),
+                  if (bill.periodStart != null && bill.periodEnd != null)
+                    _billDetailLine('Billing period',
+                        '${bill.periodStart} – ${bill.periodEnd}'),
+                  if (bill.paymentMethod?.isNotEmpty == true)
+                    _billDetailLine('Payment method', bill.paymentMethod!),
+                  if (bill.paymentDate != null)
+                    _billDetailLine('Payment date', fmtDate(bill.paymentDate!)),
+                  if (bill.proofSubmittedAt != null)
+                    _billDetailLine(
+                        'Proof submitted', fmtDate(bill.proofSubmittedAt!)),
+                ],
+              ),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(),
+              child: const Text('Close'),
+            ),
+          ],
+        ),
+      );
+
+  Widget _billDetailLine(String label, String value,
+          {bool prominent = false}) =>
+      Padding(
+        padding: const EdgeInsets.symmetric(vertical: 5),
+        child: Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Expanded(
+              child: Text(label,
+                  style: TextStyle(
+                      fontSize: 13,
+                      color: prominent ? kTextPrimary : kTextSecondary,
+                      fontWeight:
+                          prominent ? FontWeight.w700 : FontWeight.w500)),
+            ),
+            const SizedBox(width: 12),
+            Flexible(
+              child: Text(value,
+                  textAlign: TextAlign.right,
+                  style: TextStyle(
+                      fontSize: prominent ? 15 : 13,
+                      color: prominent ? kMaroonDark : kTextPrimary,
+                      fontWeight:
+                          prominent ? FontWeight.w700 : FontWeight.w600)),
+            ),
+          ],
+        ),
+      );
+
   Future<void> _showPaymentHistory(Bill bill) async {
     if (!mounted || !_loadingPaymentHistory.add(bill.id)) return;
     setState(() {});
@@ -2053,8 +2259,8 @@ class _MiniChip extends StatelessWidget {
       decoration:
           BoxDecoration(color: bg, borderRadius: BorderRadius.circular(20)),
       child: Text('● $text',
-          style:
-              TextStyle(fontSize: 11.5, color: fg, fontWeight: FontWeight.w600)),
+          style: TextStyle(
+              fontSize: 11.5, color: fg, fontWeight: FontWeight.w600)),
     );
   }
 }

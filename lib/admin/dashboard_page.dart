@@ -101,6 +101,7 @@ class _DashboardPageState extends State<DashboardPage> {
   List<Bill> _bills = [];
   List<Maintenance> _repairs = [];
   List<Map<String, dynamic>> _operationalActivity = [];
+  late DateTime _collectionsMonth;
   final Set<String> _loadedStreams = {};
   final Map<String, String> _streamErrors = {};
   final Map<String, StreamSubscription<dynamic>> _subs = {};
@@ -159,6 +160,8 @@ class _DashboardPageState extends State<DashboardPage> {
   @override
   void initState() {
     super.initState();
+    final now = DateTime.now();
+    _collectionsMonth = DateTime(now.year, now.month);
     _subscribe('rooms', Db.rooms(), (v) => _rooms = v);
     _subscribe('tenants', Db.tenants(), (v) => _tenants = v);
     _subscribe(
@@ -186,6 +189,15 @@ class _DashboardPageState extends State<DashboardPage> {
       Scrollable.ensureVisible(ctx,
           duration: const Duration(milliseconds: 350), curve: Curves.easeOut);
     }
+  }
+
+  void _changeCollectionsMonth(int offset) {
+    final now = DateTime.now();
+    final currentMonth = DateTime(now.year, now.month);
+    final next =
+        DateTime(_collectionsMonth.year, _collectionsMonth.month + offset);
+    if (next.isAfter(currentMonth)) return;
+    setState(() => _collectionsMonth = next);
   }
 
   Widget _collectionStateCard({required bool failed}) {
@@ -333,7 +345,6 @@ class _DashboardPageState extends State<DashboardPage> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
     final active = _tenants.where((t) => t.status == 'active').toList();
 
     // Match Rooms Management: protected tenants and persisted reservations
@@ -376,8 +387,8 @@ class _DashboardPageState extends State<DashboardPage> {
     final thisMonth = _bills
         .where((b) =>
             !b.isCancelled &&
-            b.dueDate.year == now.year &&
-            b.dueDate.month == now.month)
+            b.dueDate.year == _collectionsMonth.year &&
+            b.dueDate.month == _collectionsMonth.month)
         .toList();
     final activities = _activities();
     const roomSources = ['rooms', 'tenants', 'bed reservations', 'bedspaces'];
@@ -483,144 +494,141 @@ class _DashboardPageState extends State<DashboardPage> {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-                  _AdminHero(
-                    onManageTenants: () => widget.onNavigate(2),
-                    onViewActivity: _scrollToActivity,
-                  ),
-                  if (_streamErrors.isNotEmpty) ...[
-                    Container(
-                      margin: const EdgeInsets.only(bottom: 18),
-                      padding: const EdgeInsets.all(14),
-                      decoration: BoxDecoration(
-                        color: const Color(0xFFFFF7ED),
-                        border: Border.all(color: const Color(0xFFFED7AA)),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: Row(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          const Icon(Icons.warning_amber_rounded,
-                              color: Color(0xFFC2410C)),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                Text(
-                                  'Some dashboard data could not load (${_streamErrors.keys.join(', ')}). The displayed figures may be incomplete.',
-                                  style:
-                                      const TextStyle(color: Color(0xFF9A3412)),
-                                ),
-                                for (final entry in _streamErrors.entries)
-                                  Padding(
-                                    padding: const EdgeInsets.only(top: 4),
-                                    child: Text(
-                                      '${entry.key}: ${entry.value}',
-                                      style: const TextStyle(
-                                        color: Color(0xFF9A3412),
-                                        fontSize: 12,
-                                      ),
-                                    ),
-                                  ),
-                                Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: TextButton.icon(
-                                    onPressed: _retryFailedStreams,
-                                    icon: const Icon(Icons.refresh, size: 16),
-                                    label: const Text('Retry failed data'),
-                                    style: TextButton.styleFrom(
-                                      foregroundColor: const Color(0xFF9A3412),
-                                      padding: EdgeInsets.zero,
-                                      visualDensity: VisualDensity.compact,
-                                    ),
-                                  ),
-                                ),
-                              ],
+          _AdminHero(
+            onManageTenants: () => widget.onNavigate(2),
+            onViewActivity: _scrollToActivity,
+          ),
+          if (_streamErrors.isNotEmpty) ...[
+            Container(
+              margin: const EdgeInsets.only(bottom: 18),
+              padding: const EdgeInsets.all(14),
+              decoration: BoxDecoration(
+                color: const Color(0xFFFFF7ED),
+                border: Border.all(color: const Color(0xFFFED7AA)),
+                borderRadius: BorderRadius.circular(12),
+              ),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Icon(Icons.warning_amber_rounded,
+                      color: Color(0xFFC2410C)),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          'Some dashboard data could not load (${_streamErrors.keys.join(', ')}). The displayed figures may be incomplete.',
+                          style: const TextStyle(color: Color(0xFF9A3412)),
+                        ),
+                        for (final entry in _streamErrors.entries)
+                          Padding(
+                            padding: const EdgeInsets.only(top: 4),
+                            child: Text(
+                              '${entry.key}: ${entry.value}',
+                              style: const TextStyle(
+                                color: Color(0xFF9A3412),
+                                fontSize: 12,
+                              ),
                             ),
                           ),
-                        ],
-                      ),
-                    ),
-                  ],
-                  _DashboardStatGrid(children: stats),
-                  const SizedBox(height: 24),
-                  if (!paymentsLoaded || _streamErrors.containsKey('payments'))
-                    _collectionStateCard(
-                        failed: _streamErrors.containsKey('payments'))
-                  else
-                    CollectionsCard(
-                        bills: thisMonth,
-                        onFullReport: () => widget.onNavigate(4)),
-                  const SizedBox(height: 24),
-                  Row(
-                    key: _activityKey,
-                    crossAxisAlignment: CrossAxisAlignment.end,
-                    children: [
-                      Expanded(
-                        child: Column(
-                          crossAxisAlignment: CrossAxisAlignment.start,
-                          children: [
-                            Text('RECENT ACTIVITY',
-                                style: Theme.of(context)
-                                    .textTheme
-                                    .labelMedium
-                                    ?.copyWith(
-                                      color: kTextSecondary,
-                                      letterSpacing: 1,
-                                    )),
-                            const SizedBox(height: 4),
-                            Text('Operational activity',
-                                style: Theme.of(context).textTheme.titleLarge),
-                          ],
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: TextButton.icon(
+                            onPressed: _retryFailedStreams,
+                            icon: const Icon(Icons.refresh, size: 16),
+                            label: const Text('Retry failed data'),
+                            style: TextButton.styleFrom(
+                              foregroundColor: const Color(0xFF9A3412),
+                              padding: EdgeInsets.zero,
+                              visualDensity: VisualDensity.compact,
+                            ),
+                          ),
                         ),
-                      ),
-                      const SizedBox(width: 12),
-                      const Icon(Icons.sync, size: 15, color: kTextSecondary),
-                      const SizedBox(width: 5),
-                      const Text('Live updates',
-                          style:
-                              TextStyle(fontSize: 12, color: kTextSecondary)),
-                    ],
-                  ),
-                  const SizedBox(height: 14),
-                  if (activities.isEmpty)
-                    AppCard(
-                      padding: const EdgeInsets.symmetric(
-                          horizontal: 24, vertical: 32),
-                      child: Column(
-                        children: [
-                          const Icon(DormEaseIcons.history,
-                              size: 26, color: kTextSecondary),
-                          const SizedBox(height: 10),
-                          Text('No activity to show yet',
-                              style: Theme.of(context).textTheme.titleMedium),
-                          const SizedBox(height: 4),
-                          const Text(
-                              'Tenant, room, Staff, maintenance, billing, and payment updates will appear here.',
-                              textAlign: TextAlign.center,
-                              style: TextStyle(
-                                  color: kTextSecondary, fontSize: 13)),
-                        ],
-                      ),
-                    )
-                  else
-                    AppCard(
-                      padding: const EdgeInsets.symmetric(vertical: 4),
-                      child: Column(
-                        children: [
-                          for (var index = 0;
-                              index < activities.length;
-                              index++) ...[
-                            _ActivityTile(activities[index]),
-                            if (index != activities.length - 1)
-                              const Divider(
-                                  height: 1, indent: 62, endIndent: 16),
-                          ],
-                        ],
-                      ),
+                      ],
                     ),
+                  ),
                 ],
               ),
+            ),
+          ],
+          _DashboardStatGrid(children: stats),
+          const SizedBox(height: 24),
+          if (!paymentsLoaded || _streamErrors.containsKey('payments'))
+            _collectionStateCard(failed: _streamErrors.containsKey('payments'))
+          else
+            CollectionsCard(
+                bills: thisMonth,
+                allBills: _bills,
+                period: _collectionsMonth,
+                onPreviousPeriod: () => _changeCollectionsMonth(-1),
+                onNextPeriod: _collectionsMonth.year == DateTime.now().year &&
+                        _collectionsMonth.month == DateTime.now().month
+                    ? null
+                    : () => _changeCollectionsMonth(1),
+                onFullReport: () => widget.onNavigate(4)),
+          const SizedBox(height: 24),
+          Row(
+            key: _activityKey,
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text('RECENT ACTIVITY',
+                        style:
+                            Theme.of(context).textTheme.labelMedium?.copyWith(
+                                  color: kTextSecondary,
+                                  letterSpacing: 1,
+                                )),
+                    const SizedBox(height: 4),
+                    Text('Operational activity',
+                        style: Theme.of(context).textTheme.titleLarge),
+                  ],
+                ),
+              ),
+              const SizedBox(width: 12),
+              const Icon(Icons.sync, size: 15, color: kTextSecondary),
+              const SizedBox(width: 5),
+              const Text('Live updates',
+                  style: TextStyle(fontSize: 12, color: kTextSecondary)),
+            ],
+          ),
+          const SizedBox(height: 14),
+          if (activities.isEmpty)
+            AppCard(
+              padding: const EdgeInsets.symmetric(horizontal: 24, vertical: 32),
+              child: Column(
+                children: [
+                  const Icon(DormEaseIcons.history,
+                      size: 26, color: kTextSecondary),
+                  const SizedBox(height: 10),
+                  Text('No activity to show yet',
+                      style: Theme.of(context).textTheme.titleMedium),
+                  const SizedBox(height: 4),
+                  const Text(
+                      'Tenant, room, Staff, maintenance, billing, and payment updates will appear here.',
+                      textAlign: TextAlign.center,
+                      style: TextStyle(color: kTextSecondary, fontSize: 13)),
+                ],
+              ),
+            )
+          else
+            AppCard(
+              padding: const EdgeInsets.symmetric(vertical: 4),
+              child: Column(
+                children: [
+                  for (var index = 0; index < activities.length; index++) ...[
+                    _ActivityTile(activities[index]),
+                    if (index != activities.length - 1)
+                      const Divider(height: 1, indent: 62, endIndent: 16),
+                  ],
+                ],
+              ),
+            ),
+        ],
+      ),
     );
   }
 }

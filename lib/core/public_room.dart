@@ -133,6 +133,16 @@ class PublicRoom {
 
   bool hasAvailablePosition(String position) => bedspaces.any(
       (space) => space.position == position && space.status == 'available');
+
+  List<int> availableBunkNumbers(String position) {
+    final bunks = bedspaces
+        .where((space) =>
+            space.position == position && space.status == 'available')
+        .map((space) => space.bunkNumber)
+        .toList(growable: false);
+    bunks.sort();
+    return bunks;
+  }
 }
 
 Map<String, dynamic> _asStringMap(Object? value) {
@@ -162,14 +172,48 @@ String _safeCallableDiagnosticMessage(String? message) {
 class PublicRoomService {
   const PublicRoomService._();
 
-  static Future<List<PublicRoom>> list() async {
+  static const _cacheTtl = Duration(seconds: 60);
+  static List<PublicRoom>? _cachedList;
+  static DateTime? _cachedListAt;
+  static final Map<String, ({PublicRoom room, DateTime at})> _cachedDetails =
+      {};
+
+  static bool _isFresh(DateTime? at) =>
+      at != null && DateTime.now().difference(at) < _cacheTtl;
+
+  static List<PublicRoom>? get cachedRooms =>
+      _isFresh(_cachedListAt) ? _cachedList : null;
+
+  static PublicRoom? cachedRoom(String roomId) {
+    final entry = _cachedDetails[roomId];
+    if (entry != null && _isFresh(entry.at)) return entry.room;
+    final list = cachedRooms;
+    if (list != null) {
+      for (final room in list) {
+        if (room.id == roomId) return room;
+      }
+    }
+    return null;
+  }
+
+  static Future<List<PublicRoom>> list({bool forceRefresh = false}) async {
+    if (!forceRefresh && _cachedList != null && _isFresh(_cachedListAt)) {
+      return _cachedList!;
+    }
     try {
       final response = await FirebaseFunctions.instance
           .httpsCallable('listPublicRooms')
           .call<List<Object?>>();
-      return response.data
+      final rooms = response.data
           .map((value) => PublicRoom.fromMap(_asStringMap(value)))
           .toList(growable: false);
+      final now = DateTime.now();
+      _cachedList = rooms;
+      _cachedListAt = now;
+      for (final room in rooms) {
+        _cachedDetails[room.id] = (room: room, at: now);
+      }
+      return rooms;
     } on FirebaseFunctionsException catch (error) {
       if (kDebugMode) {
         final projectId = Firebase.app().options.projectId;
@@ -195,12 +239,19 @@ class PublicRoomService {
     }
   }
 
-  static Future<PublicRoom> details(String roomId) async {
+  static Future<PublicRoom> details(String roomId,
+      {bool forceRefresh = false}) async {
+    final cached = _cachedDetails[roomId];
+    if (!forceRefresh && cached != null && _isFresh(cached.at)) {
+      return cached.room;
+    }
     try {
       final response = await FirebaseFunctions.instance
           .httpsCallable('getPublicRoomDetails')
           .call<Map<Object?, Object?>>({'roomId': roomId});
-      return PublicRoom.fromMap(_asStringMap(response.data));
+      final room = PublicRoom.fromMap(_asStringMap(response.data));
+      _cachedDetails[roomId] = (room: room, at: DateTime.now());
+      return room;
     } on FirebaseFunctionsException catch (error) {
       if (kDebugMode) {
         final projectId = Firebase.app().options.projectId;

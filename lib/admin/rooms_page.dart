@@ -487,49 +487,69 @@ class _RoomsPageState extends State<RoomsPage> {
       List<BedReservation> reservations,
       List<Tenant> allTenants,
       List<Bedspace> inventory) {
-    return LayoutBuilder(
-      builder: (context, cons) => SingleChildScrollView(
-        scrollDirection: Axis.horizontal,
-        child: ConstrainedBox(
-          constraints: BoxConstraints(minWidth: cons.maxWidth),
-          child: DataTable(
-            headingRowHeight: 48,
-            dataRowMinHeight: 62,
-            dataRowMaxHeight: 78,
-            horizontalMargin: 20,
-            columnSpacing: 28,
-            headingRowColor: WidgetStateProperty.all(const Color(0xFFF9FAFB)),
-            dividerThickness: 1,
-            border: const TableBorder(
-              horizontalInside: BorderSide(color: kBorder),
-            ),
-            columns: [
-              for (final c in const [
-                'Room number',
-                'Bed spaces',
-                'Monthly rate',
-                'Assigned tenants',
-                'Status',
-                'Actions'
-              ])
-                DataColumn(
-                  label: Text(c.toUpperCase(),
-                      style: const TextStyle(
-                          fontSize: 11,
-                          color: kTextSecondary,
-                          letterSpacing: 0.7,
-                          fontWeight: FontWeight.w600)),
+    return AppCard(
+      padding: EdgeInsets.zero,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(DmRadius.card),
+        child: LayoutBuilder(
+          builder: (context, cons) => SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(minWidth: cons.maxWidth),
+              child: DataTable(
+                headingRowHeight: 46,
+                dataRowMinHeight: 68,
+                dataRowMaxHeight: 88,
+                horizontalMargin: 20,
+                columnSpacing: 24,
+                headingRowColor:
+                    WidgetStateProperty.all(const Color(0xFFF9FAFB)),
+                dividerThickness: 1,
+                border: const TableBorder(
+                  horizontalInside: BorderSide(color: Color(0xFFF1F1F1)),
                 ),
-            ],
-            rows: [
-              for (final r in visible)
-                _row(context, all, r, inRoom(r), reservations, allTenants,
-                    inventory)
-            ],
-            dataRowColor: WidgetStateProperty.resolveWith((states) =>
-                states.contains(WidgetState.hovered)
-                    ? const Color(0xFFFCF7F9)
-                    : null),
+                columns: [
+                  for (final c in const [
+                    'Room number',
+                    'Bed spaces',
+                    'Monthly rate',
+                    'Assigned tenants',
+                    'Status',
+                    'Actions'
+                  ])
+                    DataColumn(
+                      label: c == 'Actions'
+                          ? Padding(
+                              padding: const EdgeInsets.only(right: 12),
+                              child: Align(
+                                alignment: Alignment.centerRight,
+                                child: Text(c.toUpperCase(),
+                                    style: const TextStyle(
+                                        fontSize: 11,
+                                        color: kTextSecondary,
+                                        letterSpacing: 0.7,
+                                        fontWeight: FontWeight.w600)),
+                              ),
+                            )
+                          : Text(c.toUpperCase(),
+                              style: const TextStyle(
+                                  fontSize: 11,
+                                  color: kTextSecondary,
+                                  letterSpacing: 0.7,
+                                  fontWeight: FontWeight.w600)),
+                    ),
+                ],
+                rows: [
+                  for (final r in visible)
+                    _row(context, all, r, inRoom(r), reservations, allTenants,
+                        inventory)
+                ],
+                dataRowColor: WidgetStateProperty.resolveWith((states) =>
+                    states.contains(WidgetState.hovered)
+                        ? const Color(0xFFFCF7F9)
+                        : null),
+              ),
+            ),
           ),
         ),
       ),
@@ -708,78 +728,286 @@ class _RoomsPageState extends State<RoomsPage> {
     };
     final bunkDescription = room.capacity.isEven
         ? '${room.capacity ~/ 2} bunks'
-        : '${room.capacity ~/ 2} bunks · 1 unpaired space';
+        : '${room.capacity ~/ 2} bunks · 1 unpaired';
+    final claimed = bedspaces.assignedOrClaimed;
+    final occupancyRatio = room.capacity <= 0
+        ? 0.0
+        : (claimed / room.capacity).clamp(0.0, 1.0).toDouble();
+
+    Widget miniCount(String text, Color bgColor, Color fgColor) => Container(
+          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+          decoration: BoxDecoration(
+            color: bgColor,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: Text(
+            text,
+            style: TextStyle(
+              fontSize: 10.5,
+              fontWeight: FontWeight.w600,
+              color: fgColor,
+            ),
+          ),
+        );
+
+    Widget framedIconAction({
+      required IconData icon,
+      required String tooltip,
+      required VoidCallback onPressed,
+      Color color = const Color(0xFF525252),
+      Color borderColor = const Color(0xFFE5E5E5),
+    }) =>
+        Tooltip(
+          message: tooltip,
+          child: InkWell(
+            onTap: onPressed,
+            borderRadius: BorderRadius.circular(8),
+            child: Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: Colors.white,
+                borderRadius: BorderRadius.circular(8),
+                border: Border.all(color: borderColor),
+              ),
+              child: Icon(icon, size: 15, color: color),
+            ),
+          ),
+        );
+
+    final statusBadges = <Widget>[
+      if (bedspaces.occupied > 0)
+        miniCount('${bedspaces.occupied} occupied', const Color(0xFFF3F4F6),
+            const Color(0xFF374151)),
+      if (bedspaces.reserved > 0)
+        miniCount('${bedspaces.reserved} reserved', const Color(0xFFFEF3C7),
+            const Color(0xFFB45309)),
+      if (bedspaces.pendingApplication > 0)
+        miniCount('${bedspaces.pendingApplication} pending',
+            const Color(0xFFF5F3FF), const Color(0xFF6D28D9)),
+      if (bedspaces.available > 0)
+        miniCount('${bedspaces.available} available', const Color(0xFFECFDF5),
+            const Color(0xFF047857)),
+      if (bedspaces.unavailable > 0)
+        miniCount('${bedspaces.unavailable} unavailable',
+            const Color(0xFFFEE2E2), const Color(0xFFB91C1C)),
+    ];
+
     return DataRow(cells: [
-      DataCell(Text(roomDisplayName(room),
-          style: const TextStyle(fontWeight: FontWeight.w600))),
-      DataCell(Text('${room.capacity} bedspaces · $bunkDescription')),
-      DataCell(Text(money(room.monthlyRate))),
+      DataCell(Row(mainAxisSize: MainAxisSize.min, children: [
+        Container(
+            width: 34,
+            height: 34,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: kBrandTint,
+              borderRadius: BorderRadius.circular(9),
+            ),
+            child: const Icon(
+              Icons.meeting_room_outlined,
+              size: 17,
+              color: kMaroon,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Text(
+            roomDisplayName(room),
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF171717),
+            ),
+          ),
+      ])),
+      DataCell(Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '${room.capacity} bedspaces · $bunkDescription',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w500,
+              color: Color(0xFF262626),
+            ),
+          ),
+          const SizedBox(height: 5),
+          Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              SizedBox(
+                width: 96,
+                height: 5,
+                child: ClipRRect(
+                  borderRadius: BorderRadius.circular(99),
+                  child: LinearProgressIndicator(
+                    value: occupancyRatio,
+                    backgroundColor: const Color(0xFFE5E7EB),
+                    valueColor: AlwaysStoppedAnimation<Color>(
+                      occupancyRatio >= 1.0 ? kSuccess : kMaroon,
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '$claimed/${room.capacity} used',
+                style: const TextStyle(fontSize: 11, color: kTextSecondary),
+              ),
+            ],
+          ),
+        ],
+      )),
+      DataCell(Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            money(room.monthlyRate),
+            style: const TextStyle(
+              fontWeight: FontWeight.w600,
+              color: Color(0xFF171717),
+            ),
+          ),
+          const Text(
+            'per month',
+            style: TextStyle(fontSize: 11, color: kTextSecondary),
+          ),
+        ],
+      )),
       DataCell(
         InkWell(
+          borderRadius: BorderRadius.circular(8),
           onTap: () => _residents(context, room, allTenants, reservations),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Row(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  for (final t in here.take(3))
-                    Padding(
-                        padding: const EdgeInsets.only(right: 4),
-                        child: InitialsAvatar(t.fullName, size: 28)),
-                  if (here.length > 3)
-                    Text('+${here.length - 3} more',
+          child: Padding(
+            padding: const EdgeInsets.symmetric(vertical: 4),
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    for (final t in here.take(3))
+                      Padding(
+                          padding: const EdgeInsets.only(right: 4),
+                          child: InitialsAvatar(t.fullName, size: 26)),
+                    if (here.length > 3)
+                      Container(
+                        padding: const EdgeInsets.symmetric(
+                            horizontal: 6, vertical: 2),
+                        decoration: BoxDecoration(
+                          color: kBrandTint,
+                          borderRadius: BorderRadius.circular(10),
+                        ),
+                        child: Text('+${here.length - 3}',
+                            style: const TextStyle(
+                                fontSize: 10.5,
+                                fontWeight: FontWeight.w600,
+                                color: kMaroon)),
+                      ),
+                    if (here.isEmpty)
+                      Text(
+                        bedspaces.assignedOrClaimed == 0
+                            ? 'No assignments'
+                            : '${bedspaces.reserved} reserved',
                         style: const TextStyle(
-                            fontSize: 11, color: Color(0xFFF43F5E))),
-                  if (here.isEmpty)
-                    Text(
-                      bedspaces.assignedOrClaimed == 0
-                          ? 'No assignments'
-                          : '${bedspaces.reserved} reserved',
-                      style: const TextStyle(color: Colors.black38),
-                    ),
+                            fontSize: 12, color: Colors.black45),
+                      ),
+                  ],
+                ),
+                if (statusBadges.isNotEmpty) ...[
+                  const SizedBox(height: 5),
+                  Wrap(
+                    spacing: 4,
+                    runSpacing: 4,
+                    children: statusBadges,
+                  ),
                 ],
-              ),
-              Text(
-                  '${bedspaces.occupied} occupied · ${bedspaces.reserved} reserved · ${bedspaces.pendingApplication} pending · ${bedspaces.available} available · ${bedspaces.unavailable} unavailable',
-                  style: const TextStyle(fontSize: 11, color: Colors.black45)),
-            ],
+              ],
+            ),
           ),
         ),
       ),
       DataCell(Pill(label, bg: bg, fg: fg)),
-      DataCell(Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ActionIcon(
-              icon: Icons.bed_outlined,
-              tooltip: 'Manage bedspaces',
-              onPressed: () =>
-                  _manageBedspaces(context, room, allTenants, reservations)),
-          ActionIcon(
-              icon: Icons.qr_code_2,
-              tooltip: 'Room QR code',
-              color: kMaroon,
-              onPressed: () => showRoomQrDialog(context, room)),
-          ActionIcon(
-              icon: Icons.visibility_outlined,
-              tooltip: 'Preview public room page',
-              onPressed: () => showPublicRoomPreview(context, room.id)),
-          ActionIcon(
-              icon: Icons.edit_outlined,
-              tooltip: 'Edit room',
-              onPressed: () =>
-                  _editRoom(context, all, room, here, reservations)),
-          ActionIcon(
-            icon: Icons.delete_outline,
-            tooltip: 'Delete room',
-            color: Colors.red,
-            onPressed: () =>
-                _deleteRoom(context, room, allTenants, reservations),
+      DataCell(
+        Align(
+          alignment: Alignment.centerRight,
+          child: Padding(
+            padding: const EdgeInsets.only(right: 12),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Tooltip(
+                  message: 'Manage bedspaces',
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w500),
+                      side: const BorderSide(color: Color(0xFFD4D4D4)),
+                      foregroundColor: const Color(0xFF404040),
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.bed_outlined, size: 14),
+                    label: const Text('Beds'),
+                    onPressed: () => _manageBedspaces(
+                        context, room, allTenants, reservations),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                Tooltip(
+                  message: 'Room QR code',
+                  child: OutlinedButton.icon(
+                    style: OutlinedButton.styleFrom(
+                      padding: const EdgeInsets.symmetric(
+                          horizontal: 10, vertical: 6),
+                      minimumSize: const Size(0, 30),
+                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                      textStyle: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600),
+                      side: BorderSide(color: kMaroon.withValues(alpha: 0.35)),
+                      foregroundColor: kMaroon,
+                      backgroundColor: kBrandTint,
+                      shape: RoundedRectangleBorder(
+                          borderRadius: BorderRadius.circular(8)),
+                    ),
+                    icon: const Icon(Icons.qr_code_2, size: 14),
+                    label: const Text('QR'),
+                    onPressed: () => showRoomQrDialog(context, room),
+                  ),
+                ),
+                const SizedBox(width: 6),
+                framedIconAction(
+                  icon: Icons.visibility_outlined,
+                  tooltip: 'Preview public room page',
+                  onPressed: () => showPublicRoomPreview(context, room.id),
+                ),
+                const SizedBox(width: 4),
+                framedIconAction(
+                  icon: Icons.edit_outlined,
+                  tooltip: 'Edit room',
+                  onPressed: () =>
+                      _editRoom(context, all, room, here, reservations),
+                ),
+                const SizedBox(width: 4),
+                framedIconAction(
+                  icon: Icons.delete_outline,
+                  tooltip: 'Delete room',
+                  color: const Color(0xFFE11D48),
+                  borderColor: const Color(0xFFFFCDD2),
+                  onPressed: () =>
+                      _deleteRoom(context, room, allTenants, reservations),
+                ),
+              ],
+            ),
           ),
-        ],
-      )),
+        ),
+      ),
     ]);
   }
 

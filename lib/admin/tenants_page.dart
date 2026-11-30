@@ -512,19 +512,37 @@ class _TenantsPageState extends State<TenantsPage> {
                     ),
                     _StatRow(stats: [
                       _StatData(
-                          'Total capacity',
-                          '$capacity Beds',
-                          '${rooms.length} room(s) configured in Rooms',
-                          Icons.bed_outlined),
-                      _StatData('Active tenants', '$active',
-                          'Current active profiles', Icons.group_outlined),
+                        'Total capacity',
+                        '$capacity Beds',
+                        '${rooms.length} room(s) configured in Rooms',
+                        Icons.bed_outlined,
+                        bg: kBrandTint,
+                        fg: kMaroon,
+                      ),
                       _StatData(
-                          'Pending move-in',
-                          '$pending',
-                          'Awaiting orientation',
-                          Icons.assignment_turned_in_outlined),
-                      _StatData('Bed occupancy', '$reservedBeds / $capacity',
-                          '$rate% occupied or reserved', Icons.bed_outlined),
+                        'Active tenants',
+                        '$active',
+                        'Current active profiles',
+                        Icons.group_outlined,
+                        bg: const Color(0xFFECFDF5),
+                        fg: const Color(0xFF059669),
+                      ),
+                      _StatData(
+                        'Pending move-in',
+                        '$pending',
+                        'Awaiting orientation',
+                        Icons.assignment_turned_in_outlined,
+                        bg: const Color(0xFFFFFBEB),
+                        fg: const Color(0xFFD97706),
+                      ),
+                      _StatData(
+                        'Bed occupancy',
+                        '$reservedBeds / $capacity',
+                        '$rate% occupied or reserved',
+                        Icons.pie_chart_outline,
+                        bg: const Color(0xFFEFF6FF),
+                        fg: const Color(0xFF2563EB),
+                      ),
                     ]),
                     const SizedBox(height: 20),
                     _filters(rooms),
@@ -637,7 +655,7 @@ class _TenantsPageState extends State<TenantsPage> {
   }
 
   // Column flex values: name, room, contact, address, emergency, status, actions
-  static const _flex = [30, 15, 19, 32, 26, 14, 16];
+  static const _flex = [30, 16, 18, 29, 25, 14, 18];
 
   Widget _table(List<Tenant> slice, int total, int page, int pages,
       List<Room> rooms, List<Tenant> all, List<BedReservation> reservations) {
@@ -730,16 +748,11 @@ class _TenantsPageState extends State<TenantsPage> {
                                                 fontSize: 12,
                                                 color: Colors.black54),
                                           ),
-                                          if (t.onboardingStatus.isNotEmpty)
-                                            Text(
-                                              _onboardingLabel(
-                                                  t.onboardingStatus),
-                                              maxLines: 1,
-                                              overflow: TextOverflow.ellipsis,
-                                              style: const TextStyle(
-                                                  fontSize: 11,
-                                                  color: Colors.black54),
-                                            ),
+                                          if (t.onboardingStatus.isNotEmpty) ...[
+                                            const SizedBox(height: 4),
+                                            _onboardingBadge(
+                                                t.onboardingStatus),
+                                          ],
                                         ],
                                       ),
                                     ),
@@ -1008,76 +1021,203 @@ class _TenantsPageState extends State<TenantsPage> {
     );
   }
 
+  Widget _onboardingBadge(String status) {
+    final (shortLabel, bg, fg) = switch (status) {
+      'complete' => (
+          'Onboarding complete',
+          const Color(0xFFECFDF5),
+          const Color(0xFF047857)
+        ),
+      'email_sent' => (
+          'Setup email sent',
+          const Color(0xFFEFF6FF),
+          const Color(0xFF1D4ED8)
+        ),
+      'email_requested' => (
+          'Email pending',
+          const Color(0xFFFFFBEB),
+          const Color(0xFFB45309)
+        ),
+      'email_failed' => (
+          'Email failed',
+          const Color(0xFFFEE2E2),
+          const Color(0xFFB91C1C)
+        ),
+      'pending' => (
+          'Setup pending',
+          const Color(0xFFF3F4F6),
+          const Color(0xFF4B5563)
+        ),
+      _ => (
+          'Status unavailable',
+          const Color(0xFFF3F4F6),
+          const Color(0xFF6B7280)
+        ),
+    };
+    return Tooltip(
+      message: _onboardingLabel(status),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+        decoration: BoxDecoration(
+          color: bg,
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Text(
+          shortLabel,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: TextStyle(
+            fontSize: 10.5,
+            fontWeight: FontWeight.w600,
+            color: fg,
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _framedTenantIcon({
+    required IconData icon,
+    required String tooltip,
+    required VoidCallback onPressed,
+    Color color = const Color(0xFF525252),
+    Color borderColor = const Color(0xFFE5E5E5),
+  }) =>
+      Tooltip(
+        message: tooltip,
+        child: InkWell(
+          onTap: onPressed,
+          borderRadius: BorderRadius.circular(8),
+          child: Container(
+            width: 30,
+            height: 30,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(color: borderColor),
+            ),
+            child: Icon(icon, size: 15, color: color),
+          ),
+        ),
+      );
+
   Widget _tenantActions(Tenant t, List<Room> rooms, List<Tenant> all,
       List<BedReservation> reservations,
       {bool compact = false}) {
     final actions = <Widget>[
       if (!allowedTenantStatuses.contains(t.status))
-        ActionIcon(
-          icon: Icons.fact_check_outlined,
-          tooltip: 'Review legacy tenant status',
-          color: const Color(0xFFB45309),
-          onPressed: () => _repairLegacyStatus(t),
+        Tooltip(
+          message: 'Review legacy tenant status',
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 6),
+              minimumSize: const Size(0, 30),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w600),
+              side: const BorderSide(color: Color(0xFFFDE68A)),
+              foregroundColor: const Color(0xFFB45309),
+              backgroundColor: const Color(0xFFFFFBEB),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+            ),
+            icon: const Icon(Icons.fact_check_outlined, size: 14),
+            label: const Text('Review'),
+            onPressed: () => _repairLegacyStatus(t),
+          ),
         ),
       if (t.status != 'moved_out' && allowedTenantStatuses.contains(t.status))
-        ActionIcon(
-          icon: Icons.edit_outlined,
-          tooltip: 'Edit tenant',
-          onPressed: () => _openForm(rooms, all, reservations, existing: t),
+        Tooltip(
+          message: 'Edit tenant',
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 30),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle:
+                  const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              side: const BorderSide(color: Color(0xFFD4D4D4)),
+              foregroundColor: const Color(0xFF404040),
+              shape: RoundedRectangleBorder(
+                  borderRadius: BorderRadius.circular(8)),
+            ),
+            icon: const Icon(Icons.edit_outlined, size: 14),
+            label: const Text('Edit'),
+            onPressed: () => _openForm(rooms, all, reservations, existing: t),
+          ),
         ),
       if (t.status == 'pending' ||
           t.status == 'active' ||
           t.status == 'temporary_away')
-        PopupMenuButton<String>(
-          tooltip: 'Tenant lifecycle actions',
-          icon: const Icon(Icons.more_vert),
-          onSelected: (action) => action == 'resend_onboarding'
-              ? _sendTenantOnboardingEmail(t.id)
-              : _transitionLifecycle(t, action),
-          itemBuilder: (_) => [
-            if (t.onboardingStatus != 'complete' && t.hasRealEmail)
-              PopupMenuItem(
-                value: 'resend_onboarding',
-                child: Text(t.onboardingStatus == 'email_failed'
-                    ? 'Retry password setup email'
-                    : t.onboardingStatus == 'email_sent'
-                        ? 'Resend password setup email'
-                        : 'Send password setup email'),
-              ),
-            if (t.status == 'pending' &&
-                (t.scheduledMoveInDate ?? t.moveInDate) != null)
-              const PopupMenuItem(
-                  value: 'activate', child: Text('Activate Tenant Now')),
-            if (t.status == 'active')
-              const PopupMenuItem(
-                  value: 'temporary_away', child: Text('Mark Temporary Away')),
-            if (t.status == 'temporary_away')
-              const PopupMenuItem(
-                  value: 'return_to_active', child: Text('Return to Active')),
-            if (t.status == 'active' || t.status == 'temporary_away')
-              const PopupMenuItem(
-                  value: 'move_out', child: Text('Process Move-Out')),
-          ],
+        Container(
+          width: 30,
+          height: 30,
+          decoration: BoxDecoration(
+            color: Colors.white,
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: const Color(0xFFE5E5E5)),
+          ),
+          child: PopupMenuButton<String>(
+            tooltip: 'Tenant lifecycle actions',
+            padding: EdgeInsets.zero,
+            icon: const Icon(Icons.more_vert,
+                size: 16, color: Color(0xFF525252)),
+            onSelected: (action) => action == 'resend_onboarding'
+                ? _sendTenantOnboardingEmail(t.id)
+                : _transitionLifecycle(t, action),
+            itemBuilder: (_) => [
+              if (t.onboardingStatus != 'complete' && t.hasRealEmail)
+                PopupMenuItem(
+                  value: 'resend_onboarding',
+                  child: Text(t.onboardingStatus == 'email_failed'
+                      ? 'Retry password setup email'
+                      : t.onboardingStatus == 'email_sent'
+                          ? 'Resend password setup email'
+                          : 'Send password setup email'),
+                ),
+              if (t.status == 'pending' &&
+                  (t.scheduledMoveInDate ?? t.moveInDate) != null)
+                const PopupMenuItem(
+                    value: 'activate', child: Text('Activate Tenant Now')),
+              if (t.status == 'active')
+                const PopupMenuItem(
+                    value: 'temporary_away',
+                    child: Text('Mark Temporary Away')),
+              if (t.status == 'temporary_away')
+                const PopupMenuItem(
+                    value: 'return_to_active', child: Text('Return to Active')),
+              if (t.status == 'active' || t.status == 'temporary_away')
+                const PopupMenuItem(
+                    value: 'move_out', child: Text('Process Move-Out')),
+            ],
+          ),
         ),
       if (t.status != 'moved_out' && allowedTenantStatuses.contains(t.status))
-        ActionIcon(
+        _framedTenantIcon(
           icon: Icons.delete_outline,
           tooltip: 'Delete tenant',
           color: const Color(0xFFE11D48),
+          borderColor: const Color(0xFFFFCDD2),
           onPressed: () => _delete(t),
         ),
     ];
     return compact
         ? Wrap(
-            spacing: 2,
-            runSpacing: 2,
+            spacing: 6,
+            runSpacing: 6,
             alignment: WrapAlignment.end,
             children: actions,
           )
         : Row(
             mainAxisAlignment: MainAxisAlignment.end,
             mainAxisSize: MainAxisSize.min,
-            children: actions,
+            children: [
+              for (var i = 0; i < actions.length; i++) ...[
+                if (i > 0) const SizedBox(width: 5),
+                actions[i],
+              ],
+            ],
           );
   }
 
@@ -1091,12 +1231,31 @@ class _TenantsPageState extends State<TenantsPage> {
     return Align(
       alignment: Alignment.centerLeft,
       child: Container(
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 5),
         decoration: BoxDecoration(
-            color: const Color(0xFFF1F1F1),
-            borderRadius: BorderRadius.circular(8)),
-        child: Text('${t.roomNumber}$bed',
-            style: const TextStyle(fontSize: 12, color: Colors.black87)),
+          color: kBrandTint,
+          borderRadius: BorderRadius.circular(8),
+          border: Border.all(color: kMaroon.withValues(alpha: 0.14)),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.bed_outlined, size: 13, color: kMaroon),
+            const SizedBox(width: 5),
+            Flexible(
+              child: Text(
+                '${t.roomNumber}$bed',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                  color: kMaroonDark,
+                ),
+              ),
+            ),
+          ],
+        ),
       ),
     );
   }
@@ -1214,7 +1373,15 @@ class _FlashBanner extends StatelessWidget {
 class _StatData {
   final String label, value, note;
   final IconData icon;
-  const _StatData(this.label, this.value, this.note, this.icon);
+  final Color bg, fg;
+  const _StatData(
+    this.label,
+    this.value,
+    this.note,
+    this.icon, {
+    this.bg = _kPink,
+    this.fg = kMaroon,
+  });
 }
 
 class _StatRow extends StatelessWidget {
@@ -1263,9 +1430,8 @@ class _StatRow extends StatelessWidget {
                       width: 40,
                       height: 40,
                       decoration: BoxDecoration(
-                          color: _kPink,
-                          borderRadius: BorderRadius.circular(12)),
-                      child: Icon(s.icon, size: 20, color: kMaroon),
+                          color: s.bg, borderRadius: BorderRadius.circular(12)),
+                      child: Icon(s.icon, size: 20, color: s.fg),
                     ),
                   ],
                 ),

@@ -89,44 +89,88 @@ class _StaffPageState extends State<StaffPage> {
   }
 
   Widget _staffActions(
-          BuildContext context, StaffMember s, List<StaffMember> all) =>
-      Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          ActionIcon(
-            icon: Icons.link,
-            tooltip:
-                _passwordEmailRetryStaffIds.contains(s.id)
-                    ? (_setupEmailRetryStaffIds.contains(s.id)
-                        ? 'Retry Setup Email'
-                        : 'Retry Password Reset Email')
-                    : s.authUid == null
-                        ? 'Set Up Account'
-                        : 'Send Password Reset Email',
-            onPressed: !s.deletionPending &&
-                    s.status == 'active' &&
-                    !_busyStaffIds.contains(s.id)
+          BuildContext context, StaffMember s, List<StaffMember> all) {
+    final busy = _busyStaffIds.contains(s.id);
+    final accountLabel = _passwordEmailRetryStaffIds.contains(s.id)
+        ? (_setupEmailRetryStaffIds.contains(s.id)
+            ? 'Retry Setup'
+            : 'Reset Password')
+        : s.authUid == null
+            ? 'Set Up'
+            : 'Reset Password';
+    final accountTooltip = _passwordEmailRetryStaffIds.contains(s.id)
+        ? (_setupEmailRetryStaffIds.contains(s.id)
+            ? 'Retry Setup Email'
+            : 'Retry Password Reset Email')
+        : s.authUid == null
+            ? 'Set Up Staff Account'
+            : 'Send Password Reset Email';
+
+    return Wrap(
+      spacing: 4,
+      runSpacing: 4,
+      alignment: WrapAlignment.end,
+      children: [
+        Tooltip(
+          message: accountTooltip,
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              side: const BorderSide(color: Color(0xFFD4D4D4)),
+              foregroundColor: const Color(0xFF404040),
+            ),
+            icon: Icon(
+              s.authUid == null ? Icons.link : Icons.lock_reset_outlined,
+              size: 14,
+            ),
+            label: Text(accountLabel),
+            onPressed: !s.deletionPending && s.status == 'active' && !busy
                 ? () => _manageAccount(context, s)
                 : null,
           ),
-          ActionIcon(
-            icon: Icons.edit_outlined,
-            tooltip: s.deletionPending
-                ? 'Deletion pending; retry Delete to continue'
-                : 'Edit staff',
-            onPressed: !s.deletionPending && !_busyStaffIds.contains(s.id)
+        ),
+        Tooltip(
+          message: s.deletionPending
+              ? 'Deletion pending; retry Delete to continue'
+              : 'Edit staff member',
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              side: const BorderSide(color: Color(0xFFD4D4D4)),
+              foregroundColor: const Color(0xFF404040),
+            ),
+            icon: const Icon(Icons.edit_outlined, size: 14),
+            label: const Text('Edit'),
+            onPressed: !s.deletionPending && !busy
                 ? () => _openForm(context, all, existing: s)
                 : null,
           ),
-          ActionIcon(
-            icon: Icons.delete_outline,
-            tooltip: s.deletionPending ? 'Retry deletion' : 'Delete',
-            color: const Color(0xFFF43F5E),
-            onPressed:
-                _busyStaffIds.contains(s.id) ? null : () => _delete(context, s),
+        ),
+        Tooltip(
+          message: s.deletionPending ? 'Retry deletion' : 'Remove staff',
+          child: OutlinedButton.icon(
+            style: OutlinedButton.styleFrom(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+              textStyle: const TextStyle(fontSize: 12, fontWeight: FontWeight.w500),
+              side: const BorderSide(color: Color(0xFFFFCDD2)),
+              foregroundColor: const Color(0xFFE11D48),
+            ),
+            icon: const Icon(Icons.delete_outline, size: 14),
+            label: const Text('Remove'),
+            onPressed: busy ? null : () => _delete(context, s),
           ),
-        ],
-      );
+        ),
+      ],
+    );
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -273,22 +317,30 @@ class _StaffPageState extends State<StaffPage> {
                         icon: Icons.groups_outlined,
                         label: 'Total Staff',
                         value: '$total',
-                        note: 'Dorm residence team'),
+                        note: 'Dorm residence team',
+                        iconColor: const Color(0xFF2563EB),
+                        iconBackgroundColor: const Color(0xFFEFF6FF)),
                     SummaryCard(
                         icon: Icons.verified_user_outlined,
                         label: 'Active on Duty',
                         value: '$active',
-                        note: '$coverage% operational coverage'),
+                        note: '$coverage% operational coverage',
+                        iconColor: const Color(0xFF059669),
+                        iconBackgroundColor: const Color(0xFFECFDF5)),
                     SummaryCard(
                         icon: Icons.build_outlined,
                         label: 'Maintenance',
                         value: '$maintenance',
-                        note: 'Repairs & facilities'),
+                        note: 'Repairs & facilities',
+                        iconColor: const Color(0xFFD97706),
+                        iconBackgroundColor: const Color(0xFFFFFBEB)),
                     SummaryCard(
                         icon: Icons.headset_mic_outlined,
                         label: 'Caretakers',
                         value: '$desk',
-                        note: 'Dorm caretaking'),
+                        note: 'Dorm caretaking',
+                        iconColor: const Color(0xFF7C3AED),
+                        iconBackgroundColor: const Color(0xFFF5F3FF)),
                   ])
                     SizedBox(width: width, child: card),
                 ],
@@ -370,6 +422,7 @@ class _StaffPageState extends State<StaffPage> {
               builder: (context, constraints) => constraints.maxWidth < 900
                   ? _compactDirectory(context, visible, all, code, list.length)
                   : DataCard(
+                      alignLastColumnRight: true,
                       empty: all.isEmpty
                           ? 'No staff records yet. Use Add Staff to create the first account.'
                           : 'No staff match this search or filter. Adjust your criteria to see more records.',
@@ -453,7 +506,15 @@ class _StaffPageState extends State<StaffPage> {
                                       ? const Color(0xFF059669)
                                       : const Color(0xFF737373),
                             )),
-                            DataCell(_staffActions(context, s, all)),
+                            DataCell(
+                              Align(
+                                alignment: Alignment.centerRight,
+                                child: Padding(
+                                  padding: const EdgeInsets.only(right: 12),
+                                  child: _staffActions(context, s, all),
+                                ),
+                              ),
+                            ),
                           ]),
                       ],
                     ),

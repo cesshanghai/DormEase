@@ -24,6 +24,7 @@ class GuestApplicationScreen extends StatefulWidget {
 class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
   final _submissionId = GuestSubmissionIdSession();
   late final Future<String> _submissionIdReady;
+  List<PublicRoom>? _initialRooms;
   late Future<List<PublicRoom>> _roomsFuture;
   final _form = GlobalKey<FormState>();
   final _firstName = TextEditingController();
@@ -49,6 +50,7 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
   String? _gender;
   String? _relationship;
   String? _preferredRoomId;
+  int? _selectedBunkNumber;
   String? _preferredPosition;
   DateTime? _dateOfBirth;
   bool _acceptedRules = false;
@@ -79,7 +81,19 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
   void initState() {
     super.initState();
     _submissionIdReady = _submissionId.ready();
-    _roomsFuture = PublicRoomService.list();
+    final cachedList = PublicRoomService.cachedRooms;
+    if (cachedList != null) {
+      _initialRooms = cachedList;
+      _roomsFuture = Future.value(cachedList);
+    } else {
+      if (widget.initialRoomId != null) {
+        final cachedRoom = PublicRoomService.cachedRoom(widget.initialRoomId!);
+        if (cachedRoom != null) {
+          _initialRooms = [cachedRoom];
+        }
+      }
+      _roomsFuture = PublicRoomService.list();
+    }
     _loadProvinces();
     _preferredRoomId = widget.initialRoomId;
   }
@@ -486,17 +500,25 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
 
   Widget _roomPreference(List<PublicRoom> rooms) {
     final currentRoom = _selectedRoom(rooms);
-    final selectablePositions = currentRoom == null
-        ? const <String>[]
-        : ['upper', 'lower']
-            .where(currentRoom.hasAvailablePosition)
-            .toList(growable: false);
+    final groupedBunks = <int, ({PublicBedspace? upper, PublicBedspace? lower})>{};
+    if (currentRoom != null) {
+      for (final space in currentRoom.bedspaces) {
+        final existing = groupedBunks[space.bunkNumber];
+        groupedBunks[space.bunkNumber] = (
+          upper: space.position == 'upper' ? space : existing?.upper,
+          lower: space.position == 'lower' ? space : existing?.lower,
+        );
+      }
+    }
+    final bunkNumbers = groupedBunks.keys.toList()..sort();
+
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
       DropdownButtonFormField<String>(
         key: ValueKey('room-${_preferredRoomId ?? 'none'}'),
         initialValue: rooms.any((room) => room.id == _preferredRoomId)
             ? _preferredRoomId
             : null,
+        isExpanded: true,
         decoration: _decoration('Preferred room *'),
         items: rooms
             .map((room) => DropdownMenuItem(
@@ -521,6 +543,7 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
             ? null
             : (value) => setState(() {
                   _preferredRoomId = value;
+                  _selectedBunkNumber = null;
                   _preferredPosition = null;
                 }),
       ),
@@ -540,82 +563,202 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
               style: TextStyle(fontSize: 12, color: Color(0xFF9A5700))),
         ),
       if (currentRoom != null && currentRoom.canSelectPreference)
-        Container(
-          margin: const EdgeInsets.only(top: 8),
-          padding: const EdgeInsets.all(12),
-          decoration: BoxDecoration(
-            color: const Color(0xFFFFF7F8),
-            borderRadius: BorderRadius.circular(12),
-            border: Border.all(color: const Color(0xFFF3D9E0)),
-          ),
-          child: Row(
-            children: [
-              if (currentRoom.coverImageUrl != null)
-                ClipRRect(
-                  borderRadius: BorderRadius.circular(8),
-                  child: Image.network(
-                    currentRoom.coverImageUrl!,
-                    width: 56,
-                    height: 56,
-                    fit: BoxFit.cover,
-                    errorBuilder: (_, __, ___) => const SizedBox(
-                      width: 56,
-                      height: 56,
-                      child: Icon(Icons.meeting_room_outlined),
-                    ),
-                  ),
-                ),
-              if (currentRoom.coverImageUrl != null) const SizedBox(width: 12),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
+        FormField<String>(
+          key: ValueKey('bunk-field-${currentRoom.id}'),
+          initialValue: _preferredPosition,
+          validator: (_) {
+            if (_preferredPosition == null || _selectedBunkNumber == null) {
+              return 'Tap an available bunk (Upper or Lower) to select your preference.';
+            }
+            if (!currentRoom.hasAvailablePosition(_preferredPosition!)) {
+              return 'That position has no verified available space in this room.';
+            }
+            return null;
+          },
+          builder: (field) => Container(
+            margin: const EdgeInsets.only(top: 12),
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: Colors.white,
+              borderRadius: BorderRadius.circular(14),
+              border: Border.all(
+                color: field.hasError
+                    ? const Color(0xFFB42318)
+                    : const Color(0xFFE5E7EB),
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  crossAxisAlignment: CrossAxisAlignment.center,
                   children: [
-                    Text('Selected room: ${currentRoom.roomNumber}',
-                        style: const TextStyle(fontWeight: FontWeight.w700)),
-                    Text(
-                        '${currentRoom.capacity} bedspaces · ${currentRoom.activeTenantCount} active tenants'),
-                    Text(currentRoom.monthlyRate == null
-                        ? 'Rate unavailable'
-                        : '₱${NumberFormat('#,##0.00').format(currentRoom.monthlyRate)} / month'),
-                    Text('${currentRoom.availableCount} bedspaces available'),
+                    if (currentRoom.coverImageUrl != null) ...[
+                      ClipRRect(
+                        borderRadius: BorderRadius.circular(10),
+                        child: Image.network(
+                          currentRoom.coverImageUrl!,
+                          width: 56,
+                          height: 56,
+                          fit: BoxFit.cover,
+                          errorBuilder: (_, __, ___) => Container(
+                            width: 56,
+                            height: 56,
+                            color: const Color(0xFFF3F4F6),
+                            child: const Icon(Icons.meeting_room_outlined,
+                                color: Color(0xFF6B7280)),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                    ],
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  currentRoom.roomNumber,
+                                  style: const TextStyle(
+                                    fontSize: 16,
+                                    fontWeight: FontWeight.w700,
+                                    color: Color(0xFF1F2937),
+                                  ),
+                                ),
+                              ),
+                              Container(
+                                padding: const EdgeInsets.symmetric(
+                                    horizontal: 9, vertical: 3),
+                                decoration: BoxDecoration(
+                                  color: currentRoom.availableCount > 0
+                                      ? const Color(0xFFECFDF3)
+                                      : const Color(0xFFF3F4F6),
+                                  borderRadius: BorderRadius.circular(999),
+                                ),
+                                child: Text(
+                                  '${currentRoom.availableCount} of ${currentRoom.capacity} available',
+                                  style: TextStyle(
+                                    fontSize: 11.5,
+                                    fontWeight: FontWeight.w600,
+                                    color: currentRoom.availableCount > 0
+                                        ? const Color(0xFF15803D)
+                                        : const Color(0xFF6B7280),
+                                  ),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 4),
+                          Text(
+                            currentRoom.monthlyRate == null
+                                ? 'Monthly rate unavailable'
+                                : '₱${NumberFormat('#,##0.00').format(currentRoom.monthlyRate)} / month',
+                            style: const TextStyle(
+                              fontSize: 13.5,
+                              fontWeight: FontWeight.w600,
+                              color: kMaroon,
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
                   ],
                 ),
-              ),
-            ],
-          ),
-        ),
-      const SizedBox(height: 12),
-      DropdownButtonFormField<String>(
-        key: ValueKey('position-${_preferredRoomId ?? 'none'}'),
-        initialValue: selectablePositions.contains(_preferredPosition)
-            ? _preferredPosition
-            : null,
-        decoration: _decoration('Preferred bunk position *'),
-        items: selectablePositions
-            .map((position) => DropdownMenuItem(
-                  value: position,
-                  child: Text(position == 'upper' ? 'Upper' : 'Lower'),
-                ))
-            .toList(),
-        validator: (_) {
-          if (_preferredPosition == null) return 'Choose Upper or Lower.';
-          if (currentRoom == null ||
-              !currentRoom.canSelectPreference ||
-              !currentRoom.hasAvailablePosition(_preferredPosition!)) {
-            return 'That position has no verified available space in this room.';
-          }
-          return null;
-        },
-        onChanged: selectablePositions.isEmpty || _busy
-            ? null
-            : (value) => setState(() => _preferredPosition = value),
-      ),
-      if (currentRoom != null && currentRoom.canSelectPreference)
-        Padding(
-          padding: const EdgeInsets.only(top: 8),
-          child: Text(
-            '${currentRoom.availableCount} available bedspaces · this is a preference only, not a reservation.',
-            style: const TextStyle(fontSize: 12, color: Colors.black54),
+                if (bunkNumbers.isNotEmpty) ...[
+                  const Padding(
+                    padding: EdgeInsets.symmetric(vertical: 12),
+                    child: Divider(height: 1, color: Color(0xFFF1F5F9)),
+                  ),
+                  const Text(
+                    'Choose your preferred bunk *',
+                    style: TextStyle(
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                      color: Color(0xFF1F2937),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  const Text(
+                    'Tap an available Upper or Lower bedspace below. This is a preference only, not a reservation.',
+                    style: TextStyle(fontSize: 12, color: Color(0xFF667085)),
+                  ),
+                  const SizedBox(height: 10),
+                  LayoutBuilder(builder: (context, cons) {
+                    final cols = cons.maxWidth >= 460 ? 2 : 1;
+                    const gap = 10.0;
+                    final w = (cons.maxWidth - gap * (cols - 1)) / cols;
+                    return Wrap(
+                      spacing: gap,
+                      runSpacing: gap,
+                      children: [
+                        for (final bunkNumber in bunkNumbers)
+                          SizedBox(
+                            width: w,
+                            child: _SelectableBunkCard(
+                              bunkNumber: bunkNumber,
+                              upper: groupedBunks[bunkNumber]?.upper,
+                              lower: groupedBunks[bunkNumber]?.lower,
+                              selectedBunkNumber: _selectedBunkNumber,
+                              selectedPosition: _preferredPosition,
+                              enabled: !_busy,
+                              onSelect: (bunk, position) {
+                                setState(() {
+                                  _selectedBunkNumber = bunk;
+                                  _preferredPosition = position;
+                                });
+                                field.didChange('$bunk-$position');
+                              },
+                            ),
+                          ),
+                      ],
+                    );
+                  }),
+                ],
+                if (_selectedBunkNumber != null &&
+                    _preferredPosition != null) ...[
+                  const SizedBox(height: 12),
+                  Container(
+                    padding: const EdgeInsets.symmetric(
+                        horizontal: 10, vertical: 8),
+                    decoration: BoxDecoration(
+                      color: kBrandTint,
+                      borderRadius: BorderRadius.circular(10),
+                      border: Border.all(
+                          color: kMaroon.withValues(alpha: 0.25)),
+                    ),
+                    child: Row(
+                      children: [
+                        const Icon(Icons.check_circle,
+                            size: 16, color: kMaroon),
+                        const SizedBox(width: 8),
+                        Expanded(
+                          child: Text(
+                            'Selected preference: Bunk $_selectedBunkNumber · ${_preferredPosition == 'upper' ? 'Upper' : 'Lower'}',
+                            style: const TextStyle(
+                              fontSize: 12.5,
+                              fontWeight: FontWeight.w600,
+                              color: kMaroonDark,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+                if (field.hasError) ...[
+                  const SizedBox(height: 8),
+                  Text(
+                    field.errorText!,
+                    style: const TextStyle(
+                      fontSize: 12,
+                      color: Color(0xFFB42318),
+                    ),
+                  ),
+                ],
+              ],
+            ),
           ),
         ),
     ]);
@@ -714,7 +857,6 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
       );
 
   Widget _buildForm(List<PublicRoom> rooms) {
-    final selectedRoom = _selectedRoom(rooms);
     return AbsorbPointer(
       absorbing: _busy,
       child: Form(
@@ -730,16 +872,8 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
               style: TextStyle(color: Colors.black54, height: 1.5),
             ),
             _sectionTitle('1', 'Room & bunk preference',
-                'Choose an available room and Upper or Lower. This is not a reservation.'),
+                'Choose an available room and tap your preferred bunk. This is not a reservation.'),
             _roomPreference(rooms),
-            if (selectedRoom?.monthlyRate != null)
-              Padding(
-                padding: const EdgeInsets.only(top: 8),
-                child: Text(
-                  '${selectedRoom!.roomNumber} · ${NumberFormat.currency(locale: 'en_PH', symbol: '₱').format(selectedRoom.monthlyRate)} / month',
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-              ),
             _sectionTitle('2', 'Personal information',
                 'Enter the applicant’s legal name and contact details.'),
             _textField(
@@ -892,16 +1026,19 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
                     child: _submitted
                         ? _success()
                         : FutureBuilder<List<PublicRoom>>(
+                            initialData: _initialRooms,
                             future: _roomsFuture,
                             builder: (context, snapshot) {
-                              if (snapshot.hasError) {
+                              if (snapshot.hasError && !snapshot.hasData) {
                                 return Column(children: [
                                   const Text(
                                       'Room choices could not be loaded. No application was submitted.'),
                                   TextButton.icon(
-                                    onPressed: () => setState(() =>
-                                        _roomsFuture =
-                                            PublicRoomService.list()),
+                                    onPressed: () => setState(() {
+                                      _initialRooms = null;
+                                      _roomsFuture = PublicRoomService.list(
+                                          forceRefresh: true);
+                                    }),
                                     icon: const Icon(Icons.refresh),
                                     label: const Text('Retry'),
                                   ),
@@ -926,9 +1063,11 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
                                       textAlign: TextAlign.center,
                                     ),
                                     TextButton.icon(
-                                      onPressed: () => setState(() =>
-                                          _roomsFuture =
-                                              PublicRoomService.list()),
+                                      onPressed: () => setState(() {
+                                        _initialRooms = null;
+                                        _roomsFuture = PublicRoomService.list(
+                                            forceRefresh: true);
+                                      }),
                                       icon: const Icon(Icons.refresh),
                                       label: const Text('Check again'),
                                     ),
@@ -945,4 +1084,168 @@ class _GuestApplicationScreenState extends State<GuestApplicationScreen> {
           ),
         ),
       );
+}
+
+class _SelectableBunkCard extends StatelessWidget {
+  final int bunkNumber;
+  final PublicBedspace? upper;
+  final PublicBedspace? lower;
+  final int? selectedBunkNumber;
+  final String? selectedPosition;
+  final bool enabled;
+  final void Function(int bunkNumber, String position) onSelect;
+
+  const _SelectableBunkCard({
+    required this.bunkNumber,
+    required this.upper,
+    required this.lower,
+    required this.selectedBunkNumber,
+    required this.selectedPosition,
+    required this.enabled,
+    required this.onSelect,
+  });
+
+  (String, Color, Color) _statusStyle(String? status) => switch (status) {
+        'available' => (
+            'Available',
+            const Color(0xFF15803D),
+            const Color(0xFFECFDF3),
+          ),
+        'reserved' => (
+            'Reserved',
+            const Color(0xFFB45309),
+            const Color(0xFFFFF7E6),
+          ),
+        'pending_application' => (
+            'Pending',
+            const Color(0xFF0369A1),
+            const Color(0xFFEFF8FF),
+          ),
+        'occupied' => (
+            'Occupied',
+            const Color(0xFF475569),
+            const Color(0xFFF1F5F9),
+          ),
+        _ => (
+            'Unavailable',
+            const Color(0xFF6B7280),
+            const Color(0xFFF3F4F6),
+          ),
+      };
+
+  Widget _slot(String label, String position, PublicBedspace? bed) {
+    final isAvailable = bed?.status == 'available';
+    final isSelected =
+        selectedBunkNumber == bunkNumber && selectedPosition == position;
+    final (statusText, fg, bg) = _statusStyle(bed?.status);
+
+    return Padding(
+      padding: const EdgeInsets.only(top: 6),
+      child: Material(
+        color: isSelected
+            ? kBrandTint
+            : isAvailable
+                ? Colors.white
+                : const Color(0xFFF8FAFC),
+        borderRadius: BorderRadius.circular(8),
+        child: InkWell(
+          borderRadius: BorderRadius.circular(8),
+          onTap: enabled && isAvailable
+              ? () => onSelect(bunkNumber, position)
+              : null,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(8),
+              border: Border.all(
+                color: isSelected
+                    ? kMaroon
+                    : isAvailable
+                        ? const Color(0xFFD1D5DB)
+                        : const Color(0xFFE5E7EB),
+                width: isSelected ? 1.5 : 1,
+              ),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  label,
+                  style: TextStyle(
+                    fontSize: 13,
+                    fontWeight: isSelected ? FontWeight.w700 : FontWeight.w500,
+                    color: isSelected
+                        ? kMaroonDark
+                        : isAvailable
+                            ? const Color(0xFF1F2937)
+                            : const Color(0xFF9CA3AF),
+                  ),
+                ),
+                const Spacer(),
+                if (isSelected)
+                  const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(Icons.check_circle, size: 15, color: kMaroon),
+                      SizedBox(width: 4),
+                      Text(
+                        'Selected',
+                        style: TextStyle(
+                          fontSize: 11.5,
+                          fontWeight: FontWeight.w700,
+                          color: kMaroon,
+                        ),
+                      ),
+                    ],
+                  )
+                else
+                  Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+                    decoration: BoxDecoration(
+                      color: bg,
+                      borderRadius: BorderRadius.circular(999),
+                    ),
+                    child: Text(
+                      statusText,
+                      style: TextStyle(
+                        fontSize: 11,
+                        fontWeight: FontWeight.w600,
+                        color: fg,
+                      ),
+                    ),
+                  ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(10),
+      decoration: BoxDecoration(
+        color: const Color(0xFFFAFAFA),
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: const Color(0xFFE5E7EB)),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            'Bunk $bunkNumber',
+            style: const TextStyle(
+              fontSize: 13,
+              fontWeight: FontWeight.w700,
+              color: Color(0xFF1F2937),
+            ),
+          ),
+          _slot('Upper', 'upper', upper),
+          _slot('Lower', 'lower', lower),
+        ],
+      ),
+    );
+  }
 }
