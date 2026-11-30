@@ -95,8 +95,8 @@ class AuthenticatedSessionController extends Controller
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
-        // Admin and staff go back to their own login page; tenants to the main one.
-        return redirect(in_array($role, ['admin', 'staff']) ? '/admin/login' : '/');
+        // Admin and staff go back to their own login page; tenants to the tenant login page.
+        return redirect(in_array($role, ['admin', 'staff']) ? '/admin/login' : '/login');
     }
 
     /**

@@ -27,9 +27,8 @@ use App\Http\Middleware\EnsurePasswordIsSet;
 use App\Http\Middleware\StaffOnly;
 use Illuminate\Support\Facades\Route;
 
-Route::get('/', function () {
-    return response('DormEase', 200);
-})->name('home');
+// The site address itself just sends people to the tenant login (it used to show plain text).
+Route::get('/', fn () => redirect('/login'))->name('home');
 
 // Public room portal (opened by scanning the room QR code)
 Route::prefix('portal/room')->name('portal.room.')->group(function () {

@@ -1,8 +1,6 @@
-import { AddressPicker, SelectOrOther } from '@/components/apply-fields';
 import AdminLayout from '@/layouts/admin-layout';
-import { COURSES, SCHOOLS } from '@/lib/apply-options';
 import { Head, Link, router } from '@inertiajs/react';
-import { Check, CheckCircle2, ClipboardCheck, Copy, Eye, Printer, Search, UserPlus, X, XCircle } from 'lucide-react';
+import { Check, CheckCircle2, ClipboardCheck, Copy, Eye, Printer, Search, X, XCircle } from 'lucide-react';
 import { ReactNode, useEffect, useState } from 'react';
 
 interface Application {
@@ -81,7 +79,6 @@ export default function ApplicationsIndex({ applications, rooms, filters, counts
     const [viewing, setViewing] = useState<Application | null>(null);
     const [approving, setApproving] = useState<Application | null>(null);
     const [rejecting, setRejecting] = useState<Application | null>(null);
-    const [walkIn, setWalkIn] = useState(false);
     const [creds, setCreds] = useState<Credentials | null>(credentials ?? null);
 
     useEffect(() => setCreds(credentials ?? null), [credentials]);
@@ -113,12 +110,6 @@ export default function ApplicationsIndex({ applications, rooms, filters, counts
                 <p className="text-white/70 text-sm max-w-md">
                     Review visitors’ applications. Approving one adds them as a tenant automatically.
                 </p>
-                <button
-                    onClick={() => setWalkIn(true)}
-                    className="mt-4 inline-flex items-center gap-2 rounded-lg bg-white px-4 py-2 text-sm font-medium text-[#862846] hover:bg-rose-50"
-                >
-                    <UserPlus className="h-4 w-4" /> Walk-in application
-                </button>
             </div>
 
             {status && (
@@ -265,7 +256,6 @@ export default function ApplicationsIndex({ applications, rooms, filters, counts
             )}
 
             {viewing && <DetailsModal a={viewing} onClose={() => setViewing(null)} />}
-            {walkIn && <WalkInModal rooms={rooms} onClose={() => setWalkIn(false)} />}
             {approving && <ApproveModal a={approving} rooms={rooms} onClose={() => setApproving(null)} />}
             {rejecting && <RejectModal a={rejecting} onClose={() => setRejecting(null)} />}
             {creds && <CredentialsModal creds={creds} onClose={() => setCreds(null)} />}
@@ -398,170 +388,6 @@ function ApproveModal({ a, rooms, onClose }: { a: Application; rooms: RoomOption
                     style={gradient}
                 >
                     <CheckCircle2 className="w-4 h-4" /> {processing ? 'Approving…' : 'Approve'}
-                </button>
-            </div>
-        </Modal>
-    );
-}
-
-const emptyWalkIn = {
-    last_name: '',
-    first_name: '',
-    middle_name: '',
-    gender: '',
-    birth_date: '',
-    mobile_number: '',
-    email: '',
-    address: '',
-    father_name: '',
-    father_contact: '',
-    mother_maiden_name: '',
-    mother_contact: '',
-    medical_conditions: '',
-    course: '',
-    school: '',
-    room_id: '',
-    bed_number: '',
-    deposit: '',
-    move_in_date: '',
-    approve_now: true,
-};
-
-function WalkLabel({
-    text,
-    name,
-    errors,
-    children,
-    full,
-}: {
-    text: string;
-    name: string;
-    errors: Errors;
-    children: ReactNode;
-    full?: boolean;
-}) {
-    return (
-        <label className={`block text-xs font-medium text-neutral-600 ${full ? 'sm:col-span-2' : ''}`}>
-            {text}
-            <div className="mt-1">{children}</div>
-            {errors[name] && <span className="mt-1 block text-xs text-rose-600">{errors[name]}</span>}
-        </label>
-    );
-}
-
-/** Front-desk form for someone who comes in person: same sheet as the online application. */
-function WalkInModal({ rooms, onClose }: { rooms: RoomOption[]; onClose: () => void }) {
-    const [f, setF] = useState(emptyWalkIn);
-    const [errors, setErrors] = useState<Errors>({});
-    const [processing, setProcessing] = useState(false);
-
-    const selectable = rooms.filter((r) => r.status !== 'maintenance' && r.free > 0);
-    const field = 'w-full h-10 rounded-lg border border-neutral-300 bg-white px-3 text-sm text-neutral-900 focus:outline-none focus:border-[#862846]';
-    const set = (k: keyof typeof emptyWalkIn) => ({
-        value: f[k] as string,
-        onChange: (e: { target: { value: string } }) => setF((prev) => ({ ...prev, [k]: e.target.value })),
-    });
-
-    const pickRoom = (id: string) => {
-        const room = rooms.find((r) => String(r.room_id) === id);
-        setF((prev) => ({ ...prev, room_id: id, deposit: prev.deposit || (room ? String(room.monthly_rate) : '') }));
-    };
-
-    const submit = () =>
-        router.post('/admin/applications/walk-in', f, {
-            preserveScroll: true,
-            onStart: () => {
-                setProcessing(true);
-                setErrors({});
-            },
-            onFinish: () => setProcessing(false),
-            onError: (e) => setErrors(e as Errors),
-            onSuccess: onClose,
-        });
-
-    return (
-        <Modal title="Walk-in application" onClose={onClose} wide>
-            <p className="mb-4 text-sm text-neutral-500">
-                Fill in the Tenant Information Sheet for someone who came in person. Tick “Approve right away” to make them a
-                tenant now, then print the contract.
-            </p>
-
-            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                <WalkLabel errors={errors} text="Last name *" name="last_name"><input className={field} {...set('last_name')} /></WalkLabel>
-                <WalkLabel errors={errors} text="First name *" name="first_name"><input className={field} {...set('first_name')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Middle name" name="middle_name"><input className={field} {...set('middle_name')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Gender *" name="gender">
-                    <select className={field} {...set('gender')}>
-                        <option value="">Select…</option>
-                        <option>Male</option>
-                        <option>Female</option>
-                    </select>
-                </WalkLabel>
-                <WalkLabel errors={errors} text="Date of birth *" name="birth_date"><input type="date" className={field} {...set('birth_date')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Mobile number *" name="mobile_number"><input className={field} inputMode="tel" {...set('mobile_number')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Email (optional, login details are sent here)" name="email" full>
-                    <input type="email" className={field} {...set('email')} />
-                </WalkLabel>
-                <WalkLabel errors={errors} text="Permanent home address *" name="address" full>
-                    <AddressPicker onChange={(address) => setF((prev) => ({ ...prev, address }))} />
-                </WalkLabel>
-                <WalkLabel errors={errors} text="Full name of father" name="father_name"><input className={field} {...set('father_name')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Father’s contact number" name="father_contact"><input className={field} inputMode="tel" {...set('father_contact')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Mother’s maiden name" name="mother_maiden_name"><input className={field} {...set('mother_maiden_name')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Mother’s contact number" name="mother_contact"><input className={field} inputMode="tel" {...set('mother_contact')} /></WalkLabel>
-                <WalkLabel errors={errors} text="Course" name="course">
-                    <SelectOrOther options={COURSES} placeholder="Select course" onChange={(v) => setF((p) => ({ ...p, course: v }))} />
-                </WalkLabel>
-                <WalkLabel errors={errors} text="School" name="school">
-                    <SelectOrOther options={SCHOOLS} placeholder="Select school" onChange={(v) => setF((p) => ({ ...p, school: v }))} />
-                </WalkLabel>
-                <WalkLabel errors={errors} text="Medical conditions (write “None” if none)" name="medical_conditions" full>
-                    <textarea rows={2} className="w-full rounded-lg border border-neutral-300 bg-white px-3 py-2 text-sm text-neutral-900 focus:outline-none focus:border-[#862846]" {...set('medical_conditions')} />
-                </WalkLabel>
-            </div>
-
-            <div className="mt-5 border-t border-neutral-100 pt-4">
-                <p className="mb-3 text-sm font-semibold text-[#862846]">Room and contract</p>
-                <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                    <WalkLabel errors={errors} text="Room *" name="room_id" full>
-                        <select className={field} value={f.room_id} onChange={(e) => pickRoom(e.target.value)}>
-                            <option value="">{selectable.length ? 'Select a room…' : 'No rooms with a free bed'}</option>
-                            {selectable.map((r) => (
-                                <option key={r.room_id} value={r.room_id}>
-                                    {r.room_number} · {r.free} free
-                                </option>
-                            ))}
-                        </select>
-                    </WalkLabel>
-                    <WalkLabel errors={errors} text="Bed (optional)" name="bed_number"><input className={field} placeholder="A" {...set('bed_number')} /></WalkLabel>
-                    <WalkLabel errors={errors} text="Deposit (₱)" name="deposit"><input type="number" min="0" className={field} {...set('deposit')} /></WalkLabel>
-                    <WalkLabel errors={errors} text="Move-in date (defaults to today)" name="move_in_date" full>
-                        <input type="date" className={field} {...set('move_in_date')} />
-                    </WalkLabel>
-                </div>
-
-                <label className="mt-4 flex items-start gap-2.5 text-sm text-neutral-700">
-                    <input
-                        type="checkbox"
-                        className="mt-0.5 h-4 w-4 accent-[#862846]"
-                        checked={f.approve_now}
-                        onChange={(e) => setF((prev) => ({ ...prev, approve_now: e.target.checked }))}
-                    />
-                    <span>Approve right away (make them a tenant now and create their account)</span>
-                </label>
-            </div>
-
-            <div className="mt-6 flex gap-3">
-                <button onClick={onClose} className="flex-1 rounded-lg bg-neutral-100 py-2.5 text-sm font-medium text-neutral-700">
-                    Cancel
-                </button>
-                <button
-                    onClick={submit}
-                    disabled={processing || !f.room_id}
-                    className="flex-1 rounded-lg py-2.5 text-sm font-medium text-white disabled:opacity-60"
-                    style={gradient}
-                >
-                    {processing ? 'Saving…' : f.approve_now ? 'Save and approve' : 'Save as pending'}
                 </button>
             </div>
         </Modal>

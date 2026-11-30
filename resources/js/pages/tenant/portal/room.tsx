@@ -1,4 +1,4 @@
-import { Head, Link } from '@inertiajs/react';
+import { Head, Link, usePage } from '@inertiajs/react';
 import { Building2, ChevronRight, ClipboardCheck, DoorOpen, Lock, Megaphone, Receipt, Wrench } from 'lucide-react';
 
 interface Props {
@@ -6,6 +6,10 @@ interface Props {
 }
 
 export default function PortalRoom({ room }: Props) {
+    // The tenant-only buttons cannot work for an admin/staff account that is signed in on this browser.
+    const { auth } = usePage<{ auth?: { user?: { role?: string } | null } }>().props;
+    const otherRole = auth?.user && auth.user.role !== 'tenant' ? auth.user.role : null;
+
     const items = [
         { label: 'View Room Info', href: `/portal/room/${room.id}/info`, icon: DoorOpen },
         { label: 'Report an Issue', href: '/tenant/report', icon: Wrench },
@@ -60,6 +64,19 @@ export default function PortalRoom({ room }: Props) {
                             {room.name}
                         </div>
                     </div>
+
+                    {otherRole && (
+                        <div className="px-5 md:px-0 pt-4">
+                            <div className="rounded-xl border border-amber-200 bg-amber-50 p-3 text-xs leading-relaxed text-amber-800">
+                                You are signed in as <strong className="capitalize">{otherRole}</strong> in this browser.{' '}
+                                <em>Report an Issue</em> and <em>View Rent Status</em> are for tenants only.
+                                <br />
+                                <Link href="/logout" method="post" as="button" className="mt-1 font-medium underline">
+                                    Sign out to see this page as a visitor
+                                </Link>
+                            </div>
+                        </div>
+                    )}
 
                     <div className="px-5 md:px-0 py-8 space-y-3 flex-1">
                         {items.map(({ label, href, icon: Icon }) => (
