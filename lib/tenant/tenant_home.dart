@@ -12,13 +12,12 @@ import 'history_screen.dart';
 import 'notices.dart';
 import 'notifications_screen.dart';
 import 'profile_screen.dart';
-import 'qr_report_screen.dart';
 import 'report_issue_screen.dart';
 import 'tenant_utils.dart';
 import 'upload_proof_screen.dart';
 
-/// The resident app: bottom navigation with Home, History, Ask AI, Profile
-/// and a centre QR button (scan the room code to report an issue).
+/// The resident app: bottom navigation with Home, History, Ask AI, Profile,
+/// and a centre Report button for the assigned room's maintenance form.
 class TenantHome extends StatefulWidget {
   final AppUser user;
   const TenantHome({super.key, required this.user});
@@ -66,13 +65,15 @@ class _TenantHomeState extends State<TenantHome> {
     _refreshLateFees();
   }
 
-  void _scan(Tenant? tenant) {
+  void _reportIssue(Tenant? tenant) {
     if (tenant?.roomId == null) {
       toast(context, 'You are not assigned to a room yet.');
       return;
     }
-    Navigator.push(context,
-        MaterialPageRoute(builder: (_) => QrReportScreen(tenant: tenant!)));
+    Navigator.push(
+      context,
+      MaterialPageRoute(builder: (_) => ReportIssueScreen(tenant: tenant!)),
+    );
   }
 
   @override
@@ -155,9 +156,9 @@ class _TenantHomeState extends State<TenantHome> {
                       foregroundColor: Colors.white,
                       elevation: 3,
                       shape: const CircleBorder(),
-                      tooltip: 'Scan QR to report an issue',
-                      onPressed: () => _scan(tenant),
-                      child: const Icon(DormEaseIcons.qrReport, size: 28),
+                      tooltip: 'Report an issue',
+                      onPressed: () => _reportIssue(tenant),
+                      child: const Icon(DormEaseIcons.maintenance, size: 28),
                     ),
               bottomNavigationBar: keyboardOpen
                   ? null
@@ -719,7 +720,7 @@ class _HomeTab extends StatelessWidget {
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 680),
           child: ListView(
-            // extra space at the bottom so the QR button never covers the last item
+            // Extra space at the bottom keeps the Report button clear of the last item.
             padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
             children: [
               Container(
@@ -754,16 +755,6 @@ class _HomeTab extends StatelessWidget {
                 ),
               ),
               const SizedBox(height: 12),
-              FilledButton.icon(
-                style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFFF6482)),
-                onPressed: tenant?.roomId == null
-                    ? null
-                    : () => _push(context, ReportIssueScreen(tenant: tenant!)),
-                icon: const Icon(DormEaseIcons.maintenance, size: 18),
-                label: const Text('Report an Issue'),
-              ),
-              const SizedBox(height: 12),
               LayoutBuilder(builder: (context, constraints) {
                 final roomCard = TenantRoomCard(tenant: tenant);
                 final rentCard = _RentCard(bill: shown);
@@ -796,18 +787,103 @@ class _HomeTab extends StatelessWidget {
                 ),
               ],
               const SizedBox(height: 12),
-              AppCard(
-                onTap: () => _push(context, const AnnouncementsScreen()),
-                child: const Row(
-                  children: [
-                    Icon(DormEaseIcons.announcements, color: kMaroon),
-                    SizedBox(width: 12),
-                    Expanded(
-                        child: Text('Announcements',
-                            style: TextStyle(fontWeight: FontWeight.w600))),
-                    Icon(Icons.chevron_right, color: Colors.black38),
-                  ],
-                ),
+              StreamBuilder<List<Announcement>>(
+                stream: Db.announcements(),
+                builder: (context, snapshot) {
+                  final latest = snapshot.data?.isNotEmpty == true
+                      ? snapshot.data!.first
+                      : null;
+                  final imageUrl = _validAnnouncementImageUrl(latest?.imageUrl)
+                      ? latest!.imageUrl
+                      : null;
+                  return AppCard(
+                    padding: const EdgeInsets.all(12),
+                    onTap: () => _push(context, const AnnouncementsScreen()),
+                    child: Row(
+                      children: [
+                        if (imageUrl != null) ...[
+                          ClipRRect(
+                            borderRadius: BorderRadius.circular(10),
+                            child: Image.network(
+                              imageUrl,
+                              width: 76,
+                              height: 76,
+                              fit: BoxFit.cover,
+                              errorBuilder: (_, __, ___) => Container(
+                                width: 76,
+                                height: 76,
+                                color: kBrandTint,
+                                alignment: Alignment.center,
+                                child: const Icon(
+                                  Icons.broken_image_outlined,
+                                  color: kMaroon,
+                                ),
+                              ),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ] else ...[
+                          Container(
+                            width: 42,
+                            height: 42,
+                            decoration: BoxDecoration(
+                              color: kBrandTint,
+                              borderRadius: BorderRadius.circular(12),
+                            ),
+                            child: const Icon(
+                              DormEaseIcons.announcements,
+                              color: kMaroon,
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
+                        Expanded(
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                latest == null
+                                    ? 'Announcements'
+                                    : 'LATEST ANNOUNCEMENT',
+                                style: const TextStyle(
+                                  color: kTextSecondary,
+                                  fontSize: 10,
+                                  fontWeight: FontWeight.w700,
+                                  letterSpacing: .5,
+                                ),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                latest?.title ?? 'Open announcements',
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  color: kTextPrimary,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                              if (latest != null) ...[
+                                const SizedBox(height: 3),
+                                Text(
+                                  latest.message,
+                                  maxLines: 2,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: const TextStyle(
+                                    color: kTextSecondary,
+                                    fontSize: 12,
+                                    height: 1.3,
+                                  ),
+                                ),
+                              ],
+                            ],
+                          ),
+                        ),
+                        const SizedBox(width: 8),
+                        const Icon(Icons.chevron_right, color: Colors.black38),
+                      ],
+                    ),
+                  );
+                },
               ),
               Row(
                 children: [
@@ -866,6 +942,12 @@ class _HomeTab extends StatelessWidget {
     }
     return list;
   }
+
+  bool _validAnnouncementImageUrl(String? value) {
+    if (value == null || value.isEmpty) return false;
+    final uri = Uri.tryParse(value);
+    return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+  }
 }
 
 class _RentCard extends StatelessWidget {
@@ -900,7 +982,7 @@ class _RentCard extends StatelessWidget {
                   child: Text('Rent Status',
                       style: TextStyle(fontSize: 11, color: Colors.black54)),
                 ),
-                Flexible(child: StatePill(b.state)),
+                StatePill(b.state),
               ],
             );
           }),

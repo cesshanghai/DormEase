@@ -20,12 +20,12 @@ class DormRules {
   static const damageCost = DormRule(
     [],
     'If something is damaged, you may be charged for the repair or replacement.\n'
-        '- Report the damage to management right away (tap the QR button).\n'
+        '- Report the damage to management right away using the Report button on Home.\n'
         '- If the person responsible will not admit it, the total cost is split equally among all roommates.\n'
         '- Your security deposit cannot be used to pay for current damages.\n'
         '- If total damages go over 50% of your security deposit, an Eviction Notice is issued and you must settle everything within 14 days.',
     'Kapag may nasirang gamit, maaari kang singilin sa pagpapaayos o pagpapalit nito.\n'
-        '- I-report agad sa management ang sira (pindutin ang QR button).\n'
+        '- I-report agad sa management ang sira gamit ang Report button sa Home.\n'
         '- Kung walang umaamin kung sino ang may gawa, hahatiin nang pantay sa lahat ng roommates ang kabuuang gastos.\n'
         '- Hindi pwedeng gamitin ang security deposit mo pambayad sa kasalukuyang sira.\n'
         '- Kapag lampas 50% ng security deposit ang kabuuang sira, maglalabas ng Eviction Notice at kailangan mong bayaran ang lahat sa loob ng 14 na araw.',
@@ -198,8 +198,8 @@ class DormRules {
         'i broke',
         'i damaged'
       ],
-      'Damage reports: report any room damage or maintenance problem to management right away (tap the QR button to report). If something is damaged and the person responsible will not admit it, the full repair or replacement cost is split equally among all roommates.',
-      'Tungkol sa sira: i-report agad sa management ang anumang sira o problema sa kwarto (pindutin ang QR button para mag-report). Kung may nasirang gamit at hindi umaamin ang may gawa, hahatiin nang pantay ang buong gastos sa pagpapaayos o pagpapalit sa lahat ng roommates.',
+      'Damage reports: report any room damage or maintenance problem to management right away using the Report button on Home. If something is damaged and the person responsible will not admit it, the full repair or replacement cost is split equally among all roommates.',
+      'Tungkol sa sira: i-report agad sa management ang anumang sira o problema sa kwarto gamit ang Report button sa Home. Kung may nasirang gamit at hindi umaamin ang may gawa, hahatiin nang pantay ang buong gastos sa pagpapaayos o pagpapalit sa lahat ng roommates.',
     ),
     DormRule(
       ['inspection', 'inspect', 'weekly check', 'check ng kwarto'],

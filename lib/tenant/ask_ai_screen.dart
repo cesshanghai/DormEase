@@ -1,6 +1,9 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../core/models.dart';
+import '../core/services/db.dart';
 import '../core/theme.dart';
 import 'ask_ai_service.dart';
 
@@ -17,7 +20,7 @@ class AskAiScreen extends StatefulWidget {
   final List<Bill> bills;
   final bool billingDataUnavailable;
 
-  /// Space under the input row. The QR button sticks up above the bottom bar, so the
+  /// Space under the input row. The Report button sticks up above the bottom bar, so the
   /// shell passes a bigger gap when the bar is showing and a small one while typing.
   final double bottomGap;
   const AskAiScreen(
@@ -36,14 +39,64 @@ class _AskAiScreenState extends State<AskAiScreen> {
   final _input = TextEditingController();
   final _scroll = ScrollController();
   final List<_Msg> _messages = [];
+  final AskAiSession _session = AskAiSession();
+  late Stream<List<Maintenance>> _maintenanceStream;
+  late Stream<List<Announcement>> _announcementsStream;
+  Stream<Room?>? _roomStream;
+  List<Maintenance> _maintenance = const [];
+  List<Announcement> _announcements = const [];
+  Room? _room;
+  bool _maintenanceLoading = true;
+  bool _announcementsLoading = true;
+  bool _roomLoading = false;
+  bool _maintenanceUnavailable = false;
+  bool _announcementsUnavailable = false;
+  bool _roomUnavailable = false;
   bool _typing = false;
 
   @override
   void initState() {
     super.initState();
+    _maintenanceStream = Db.tenantMaintenance(widget.user.uid);
+    _announcementsStream = Db.announcements();
+    _roomStream = _streamForTenant(widget.tenant);
+    _roomLoading = _roomStream != null;
     _messages.add(_Msg(
-        'Hi ${widget.user.firstName}! I\'m your DormEase assistant. Ask me about your rent, your room, or how to report a problem.',
+        'Hi ${widget.user.firstName}! I\'m your DormEase assistant. Ask me about your rent, payment status, room, dorm rules, or maintenance.',
         mine: false));
+  }
+
+  Stream<Room?>? _streamForTenant(Tenant? tenant) {
+    final id = tenant?.roomId?.trim();
+    return id == null || id.isEmpty ? null : Db.room(id);
+  }
+
+  @override
+  void didUpdateWidget(covariant AskAiScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.user.uid != widget.user.uid) {
+      // A new authenticated account must not inherit another user's chat context.
+      _session.reset();
+      _maintenanceStream = Db.tenantMaintenance(widget.user.uid);
+      _announcementsStream = Db.announcements();
+      _messages
+        ..clear()
+        ..add(_Msg(
+          'Hi ${widget.user.firstName}! I\'m your DormEase assistant. Ask me about your rent, payment status, room, dorm rules, or maintenance.',
+          mine: false,
+        ));
+      _maintenance = const [];
+      _announcements = const [];
+      _maintenanceLoading = true;
+      _announcementsLoading = true;
+    }
+    if (oldWidget.tenant?.roomId != widget.tenant?.roomId ||
+        oldWidget.user.uid != widget.user.uid) {
+      _roomStream = _streamForTenant(widget.tenant);
+      _room = null;
+      _roomUnavailable = false;
+      _roomLoading = _roomStream != null;
+    }
   }
 
   @override
@@ -72,13 +125,23 @@ class _AskAiScreenState extends State<AskAiScreen> {
     });
     _toEnd();
 
-    await Future<void>.delayed(const Duration(milliseconds: 600));
+    // Yield one frame for the sending indicator without adding artificial latency.
+    await Future<void>.delayed(Duration.zero);
     if (!mounted) return;
-    final reply = AskAiService.answer(text,
+    final reply = _session.answer(text,
         user: widget.user,
         tenant: widget.tenant,
+        room: _room,
         bills: widget.bills,
-        billingDataUnavailable: widget.billingDataUnavailable);
+        maintenance: _maintenance,
+        announcements: _announcements,
+        billingDataUnavailable: widget.billingDataUnavailable,
+        roomDataUnavailable: _roomUnavailable,
+        roomDataLoading: _roomLoading,
+        maintenanceDataUnavailable: _maintenanceUnavailable,
+        maintenanceDataLoading: _maintenanceLoading,
+        announcementsDataUnavailable: _announcementsUnavailable,
+        announcementsDataLoading: _announcementsLoading);
     setState(() {
       _messages.add(_Msg(reply, mine: false));
       _typing = false;
@@ -98,7 +161,51 @@ class _AskAiScreenState extends State<AskAiScreen> {
           ],
         ),
       ),
-      body: Column(
+      body: _buildGroundedChat(),
+    );
+  }
+
+  Widget _buildGroundedChat() => StreamBuilder<List<Maintenance>>(
+        stream: _maintenanceStream,
+        builder: (context, snapshot) {
+          _maintenance = snapshot.data ?? const [];
+          _maintenanceLoading =
+              snapshot.connectionState == ConnectionState.waiting &&
+                  !snapshot.hasData;
+          _maintenanceUnavailable = snapshot.hasError;
+          return StreamBuilder<List<Announcement>>(
+            stream: _announcementsStream,
+            builder: (context, announcementSnapshot) {
+              _announcements = announcementSnapshot.data ?? const [];
+              _announcementsLoading =
+                  announcementSnapshot.connectionState ==
+                          ConnectionState.waiting &&
+                      !announcementSnapshot.hasData;
+              _announcementsUnavailable = announcementSnapshot.hasError;
+              final roomStream = _roomStream;
+              if (roomStream == null) {
+                _room = null;
+                _roomLoading = false;
+                _roomUnavailable = false;
+                return _chatColumn();
+              }
+              return StreamBuilder<Room?>(
+                stream: roomStream,
+                builder: (context, roomSnapshot) {
+                  _room = roomSnapshot.data;
+                  _roomLoading = roomSnapshot.connectionState ==
+                          ConnectionState.waiting &&
+                      !roomSnapshot.hasData;
+                  _roomUnavailable = roomSnapshot.hasError;
+                  return _chatColumn();
+                },
+              );
+            },
+          );
+        },
+      );
+
+  Widget _chatColumn() => Column(
         children: [
           Expanded(
             child: Center(
@@ -177,9 +284,7 @@ class _AskAiScreenState extends State<AskAiScreen> {
             ),
           ),
         ],
-      ),
-    );
-  }
+      );
 }
 
 class _Bubble extends StatelessWidget {

@@ -13,16 +13,32 @@ class AppConfig {
     defaultValue: 'https://dormease-1e968.web.app',
   );
 
+  /// Optional LAN-accessible base URL for room QR codes in local/hybrid web
+  /// runs. Set this to the Admin web server's LAN origin (for example,
+  /// `http://192.168.1.20:8085`) when printing/scanning QRs on another device.
+  /// It is intentionally ignored for hosted/production QR codes.
+  static const String roomQrBaseUrl = String.fromEnvironment(
+    'ROOM_QR_BASE_URL',
+  );
+
   /// In emulator or hybrid-Functions-emulator mode, room QR codes stay on the
   /// active web origin rather than sending local QA users to the hosted URL.
   static String portalBaseUrlForMode({
     required bool useEmulators,
     bool useFunctionsEmulator = false,
     required String webOrigin,
-  }) =>
-      (useEmulators || useFunctionsEmulator) && webOrigin.isNotEmpty
-          ? webOrigin
-          : portalBaseUrl;
+    String roomQrBaseUrlOverride = roomQrBaseUrl,
+  }) {
+    final localMode = useEmulators || useFunctionsEmulator;
+    if (!localMode) return portalBaseUrl;
+
+    final lanBase = roomQrBaseUrlOverride.trim().replaceFirst(
+      RegExp(r'/+$'),
+      '',
+    );
+    if (lanBase.isNotEmpty) return lanBase;
+    return webOrigin.isNotEmpty ? webOrigin : portalBaseUrl;
+  }
 
   static const cloudName = 'dhhyy5czz';
   static const uploadPreset = 'dormease_unsigned';

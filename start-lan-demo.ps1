@@ -100,5 +100,6 @@ flutter run -d web-server `
   -t lib/main_admin.dart `
   --dart-define=CONFIRM_LIVE_FIREBASE_PROJECT_ID=dormease-1e968 `
   --dart-define=USE_FIREBASE_FUNCTIONS_EMULATOR=true `
+  --dart-define=ROOM_QR_BASE_URL=$AdminWebUrl `
   --dart-define=FIREBASE_FUNCTIONS_EMULATOR_HOST=$LanIp `
   --dart-define=FIREBASE_FUNCTIONS_EMULATOR_PORT=$FunctionsPort

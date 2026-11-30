@@ -55,8 +55,8 @@ class TenantNotificationReadStore extends ChangeNotifier {
   }
 }
 
-/// Notifications derived from the resident's own bills: admin reminders,
-/// rejected proofs, and overdue bills. Newest first.
+/// Notifications derived from the resident's own bills and activity. Newest
+/// first.
 String reminderForCurrentRoom(Bill bill, String? currentRoomNumber) {
   final reminder = bill.reminderMessage ?? '';
   final previousRoom = bill.roomNumber.trim();
@@ -77,6 +77,42 @@ List<Notice> buildBillNotices(
   String? currentRoomNumber,
 }) {
   final out = <Notice>[];
+  for (final b in bills.where((bill) =>
+      bill.state == BillState.awaiting && bill.proofSubmittedAt != null)) {
+    final submittedAt = b.proofSubmittedAt!;
+    final submittedAmount = b.proofAmount == null
+        ? 'Payment proof'
+        : 'Payment proof for ${money(b.proofAmount!)}';
+    out.add(Notice(
+      id: 'bill-proof-submitted-${b.id}-${submittedAt.millisecondsSinceEpoch}',
+      icon: Icons.receipt_long_outlined,
+      bg: const Color(0xFFFFF7ED),
+      fg: const Color(0xFFC2410C),
+      title: 'Payment proof submitted',
+      body:
+          '$submittedAmount for ${b.month} is awaiting Admin verification. It is not counted as paid yet.',
+      time: submittedAt,
+      destinationTab: 1,
+    ));
+  }
+  for (final b in bills.where((bill) =>
+      bill.paymentDate != null && bill.amountPaid > 0 && !bill.isCancelled)) {
+    final paymentDate = b.paymentDate!;
+    final remaining = b.outstandingBalance > 0
+        ? ' ${money(b.outstandingBalance)} remains on the bill.'
+        : ' The bill is paid.';
+    out.add(Notice(
+      id: 'bill-payment-${b.id}-${paymentDate.millisecondsSinceEpoch}-${b.amountPaid.toStringAsFixed(2)}',
+      icon: Icons.check_circle_outline,
+      bg: const Color(0xFFECFDF5),
+      fg: const Color(0xFF047857),
+      title: b.isSettled ? 'Payment verified' : 'Payment recorded',
+      body:
+          '${b.month}: ${money(b.amountPaid)} verified to date.$remaining',
+      time: paymentDate,
+      destinationTab: 1,
+    ));
+  }
   for (final b in bills.where((b) => b.state == BillState.needsReview)) {
     out.add(Notice(
       id: 'bill-review-${b.id}',

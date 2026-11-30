@@ -10,7 +10,13 @@ import 'upload_proof_screen.dart';
 class BillTile extends StatelessWidget {
   final Bill bill;
   final VoidCallback? onUploadProof;
-  const BillTile({super.key, required this.bill, this.onUploadProof});
+  final bool showDetails;
+  const BillTile({
+    super.key,
+    required this.bill,
+    this.onUploadProof,
+    this.showDetails = false,
+  });
 
   @override
   Widget build(BuildContext context) {
@@ -104,6 +110,31 @@ class BillTile extends StatelessWidget {
                 StatePill(b.state),
               ],
             ),
+            if (showDetails &&
+                b.proofUrl != null &&
+                _isSafeImageUrl(b.proofUrl)) ...[
+              const SizedBox(height: 10),
+              _EvidencePreview(
+                label: 'Submitted payment proof',
+                date: b.proofSubmittedAt,
+                imageUrl: b.proofUrl!,
+              ),
+            ] else if (showDetails && b.hasProof) ...[
+              const SizedBox(height: 8),
+              const Text(
+                'Payment proof was submitted, but its image is unavailable.',
+                style: TextStyle(fontSize: 12, color: kTextSecondary),
+              ),
+            ],
+            if (showDetails)
+              Align(
+                alignment: Alignment.centerRight,
+                child: TextButton.icon(
+                  onPressed: () => _showPaymentDetails(context, b),
+                  icon: const Icon(Icons.receipt_long_outlined, size: 17),
+                  label: const Text('View bill details'),
+                ),
+              ),
             if (onUploadProof != null)
               Align(
                 alignment: Alignment.centerRight,
@@ -190,6 +221,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                                   for (final b in bills)
                                     BillTile(
                                       bill: b,
+                                      showDetails: true,
                                       onUploadProof: b.canSubmitProof
                                           ? () => Navigator.push<void>(
                                                 context,
@@ -220,7 +252,7 @@ class _HistoryScreenState extends State<HistoryScreen> {
                             return const _Empty(
                                 icon: Icons.build_outlined,
                                 text:
-                                    'No reports yet. Tap the QR button to report an issue.');
+                                    'No reports yet. Tap Report below to report an issue.');
                           }
                           return ListView(
                             padding: const EdgeInsets.fromLTRB(16, 16, 16, 48),
@@ -279,20 +311,353 @@ class _ReportTile extends StatelessWidget {
             if (m.description.trim().isNotEmpty) ...[
               const SizedBox(height: 6),
               Text(m.description,
-                  maxLines: 2,
+                  maxLines: 3,
                   overflow: TextOverflow.ellipsis,
                   style: const TextStyle(fontSize: 13, color: Colors.black87)),
             ],
-            const SizedBox(height: 6),
-            Text(
-              m.createdAt == null ? '' : 'Reported ${fmtDate(m.createdAt!)}',
-              style: const TextStyle(fontSize: 12, color: Colors.black45),
+            const SizedBox(height: 8),
+            Wrap(
+              spacing: 14,
+              runSpacing: 6,
+              children: [
+                _MetaLabel(
+                    icon: Icons.confirmation_number_outlined, text: m.ticket),
+                _MetaLabel(
+                  icon: Icons.meeting_room_outlined,
+                  text: 'Room ${m.roomNumber}',
+                ),
+                if (m.createdAt != null)
+                  _MetaLabel(
+                    icon: Icons.schedule_outlined,
+                    text: 'Reported ${fmtDate(m.createdAt!)}',
+                  ),
+              ],
+            ),
+            if (m.photoUrl != null && _isSafeImageUrl(m.photoUrl)) ...[
+              const SizedBox(height: 10),
+              _EvidencePreview(
+                label: 'Your submitted photo',
+                imageUrl: m.photoUrl!,
+              ),
+            ],
+            Align(
+              alignment: Alignment.centerRight,
+              child: TextButton.icon(
+                onPressed: () => _showReportDetails(context, m),
+                icon: const Icon(Icons.visibility_outlined, size: 17),
+                label: const Text('View report details'),
+              ),
             ),
           ],
         ),
       ),
     );
   }
+}
+
+class _MetaLabel extends StatelessWidget {
+  final IconData icon;
+  final String text;
+  const _MetaLabel({required this.icon, required this.text});
+
+  @override
+  Widget build(BuildContext context) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, size: 14, color: kTextSecondary),
+          const SizedBox(width: 4),
+          Text(text,
+              style: const TextStyle(fontSize: 12, color: kTextSecondary)),
+        ],
+      );
+}
+
+class _EvidencePreview extends StatelessWidget {
+  final String label;
+  final String imageUrl;
+  final DateTime? date;
+  const _EvidencePreview({
+    required this.label,
+    required this.imageUrl,
+    this.date,
+  });
+
+  @override
+  Widget build(BuildContext context) => InkWell(
+        borderRadius: BorderRadius.circular(10),
+        onTap: () => _showEvidenceImage(context, imageUrl, label),
+        child: Row(
+          children: [
+            ClipRRect(
+              borderRadius: BorderRadius.circular(8),
+              child: SizedBox(
+                width: 88,
+                height: 64,
+                child: Image.network(
+                  imageUrl,
+                  fit: BoxFit.cover,
+                  loadingBuilder: (context, child, progress) =>
+                      progress == null
+                          ? child
+                          : const ColoredBox(
+                              color: kBrandTint,
+                              child: Center(
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                      strokeWidth: 2),
+                                ),
+                              ),
+                            ),
+                  errorBuilder: (_, __, ___) => const ColoredBox(
+                    color: kBrandTint,
+                    child: Icon(Icons.broken_image_outlined, color: kMaroon),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(label,
+                      style: const TextStyle(
+                          fontSize: 12, fontWeight: FontWeight.w600)),
+                  if (date != null) ...[
+                    const SizedBox(height: 2),
+                    Text('Uploaded ${fmtDate(date!)}',
+                        style: const TextStyle(
+                            fontSize: 11, color: kTextSecondary)),
+                  ],
+                  const SizedBox(height: 2),
+                  const Text('Tap to view full image',
+                      style: TextStyle(fontSize: 11, color: kMaroon)),
+                ],
+              ),
+            ),
+          ],
+        ),
+      );
+}
+
+bool _isSafeImageUrl(String? value) {
+  if (value == null || value.trim().isEmpty) return false;
+  final uri = Uri.tryParse(value.trim());
+  return uri != null && uri.scheme == 'https' && uri.host.isNotEmpty;
+}
+
+void _showEvidenceImage(BuildContext context, String url, String title) {
+  showDialog<void>(
+    context: context,
+    builder: (context) {
+      final size = MediaQuery.sizeOf(context);
+      return Dialog(
+        child: SizedBox(
+          width: size.width < 768 ? size.width - 48 : 720,
+          height: size.height * .78,
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 12, 8, 8),
+                child: Row(
+                  children: [
+                    Expanded(
+                      child: Text(title,
+                          style: const TextStyle(fontWeight: FontWeight.w700)),
+                    ),
+                    IconButton(
+                      tooltip: 'Close image',
+                      onPressed: () => Navigator.pop(context),
+                      icon: const Icon(Icons.close),
+                    ),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: InteractiveViewer(
+                  child: Image.network(
+                    url,
+                    fit: BoxFit.contain,
+                    errorBuilder: (_, __, ___) => const Center(
+                      child: Text('This uploaded image is unavailable.'),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 12),
+            ],
+          ),
+        ),
+      );
+    },
+  );
+}
+
+void _showPaymentDetails(BuildContext context, Bill bill) {
+  showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('${fmtMonth(bill.dueDate)} bill details'),
+      content: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              StatePill(bill.state),
+              const SizedBox(height: 12),
+              _DetailLine('Rent amount', money(bill.amount)),
+              _DetailLine('Rent paid', money(bill.rentPaid)),
+              _DetailLine('Rent remaining', money(bill.rentOutstanding)),
+              _DetailLine('Late fee', money(bill.lateFee)),
+              _DetailLine('Late fee paid', money(bill.lateFeePaid)),
+              _DetailLine(
+                  'Late fee remaining', money(bill.lateFeeOutstanding)),
+              _DetailLine('Total outstanding', money(bill.outstandingBalance)),
+              _DetailLine('Due date', fmtDate(bill.dueDate)),
+              if (bill.periodStart?.trim().isNotEmpty == true ||
+                  bill.periodEnd?.trim().isNotEmpty == true)
+                _DetailLine(
+                  'Billing period',
+                  '${bill.periodStart ?? '—'} – ${bill.periodEnd ?? '—'}',
+                ),
+              if (bill.paymentDate != null)
+                _DetailLine('Payment recorded', fmtDate(bill.paymentDate!)),
+              if (bill.paymentMethod?.trim().isNotEmpty == true)
+                _DetailLine('Payment method', bill.paymentMethod!.trim()),
+              if (bill.proofSubmittedAt != null)
+                _DetailLine(
+                    'Proof submitted', fmtDate(bill.proofSubmittedAt!)),
+              if (bill.proofAmount != null)
+                _DetailLine('Submitted amount', money(bill.proofAmount!)),
+              if (bill.rejectionReason?.trim().isNotEmpty == true)
+                _DetailLine('Admin feedback', bill.rejectionReason!.trim()),
+              if (bill.cancellationReason?.trim().isNotEmpty == true)
+                _DetailLine('Cancellation reason',
+                    bill.cancellationReason!.trim()),
+              if (bill.proofUrl != null && _isSafeImageUrl(bill.proofUrl)) ...[
+                const SizedBox(height: 12),
+                _EvidencePreview(
+                  label: 'Submitted payment proof',
+                  date: bill.proofSubmittedAt,
+                  imageUrl: bill.proofUrl!,
+                ),
+              ] else if (bill.hasProof) ...[
+                const SizedBox(height: 8),
+                const Text('The uploaded proof image is unavailable.',
+                    style: TextStyle(color: kTextSecondary)),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close')),
+      ],
+    ),
+  );
+}
+
+void _showReportDetails(BuildContext context, Maintenance report) {
+  final m = report;
+  showDialog<void>(
+    context: context,
+    builder: (context) => AlertDialog(
+      title: Text('${m.category} report'),
+      content: SingleChildScrollView(
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text('Ticket ${m.ticket}',
+                  style: const TextStyle(
+                      color: kTextSecondary, fontWeight: FontWeight.w600)),
+              const SizedBox(height: 10),
+              _DetailLine('Status', m.statusLabel),
+              _DetailLine('Room', m.roomNumber),
+              if (m.createdAt != null)
+                _DetailLine('Reported', fmtDate(m.createdAt!)),
+              if (m.assignedName?.trim().isNotEmpty == true)
+                _DetailLine('Assigned staff', m.assignedName!.trim()),
+              const SizedBox(height: 10),
+              const Text('Description',
+                  style: TextStyle(fontWeight: FontWeight.w700)),
+              const SizedBox(height: 4),
+              Text(m.description.trim().isEmpty
+                  ? 'No description was provided.'
+                  : m.description.trim()),
+              if (m.adminFeedback?.trim().isNotEmpty == true) ...[
+                const SizedBox(height: 12),
+                _DetailLine('Admin feedback', m.adminFeedback!.trim()),
+              ],
+              if (m.completionNotes?.trim().isNotEmpty == true) ...[
+                const SizedBox(height: 8),
+                _DetailLine('Work update', m.completionNotes!.trim()),
+              ],
+              if (m.assignedAt != null)
+                _DetailLine('Staff assigned', fmtDate(m.assignedAt!)),
+              if (m.workStartedAt != null)
+                _DetailLine('Work started', fmtDate(m.workStartedAt!)),
+              if (m.completionSubmittedAt != null)
+                _DetailLine(
+                    'Work submitted', fmtDate(m.completionSubmittedAt!)),
+              if (m.reviewedAt != null)
+                _DetailLine('Admin reviewed', fmtDate(m.reviewedAt!)),
+              if (m.resolvedAt != null)
+                _DetailLine('Resolved', fmtDate(m.resolvedAt!)),
+              if (m.photoUrl != null && _isSafeImageUrl(m.photoUrl)) ...[
+                const SizedBox(height: 14),
+                _EvidencePreview(
+                    label: 'Your submitted photo', imageUrl: m.photoUrl!),
+              ],
+              if (m.completionPhotoUrl != null &&
+                  _isSafeImageUrl(m.completionPhotoUrl)) ...[
+                const SizedBox(height: 10),
+                _EvidencePreview(
+                    label: 'Completion photo',
+                    imageUrl: m.completionPhotoUrl!),
+              ],
+            ],
+          ),
+        ),
+      ),
+      actions: [
+        TextButton(
+            onPressed: () => Navigator.pop(context),
+            child: const Text('Close')),
+      ],
+    ),
+  );
+}
+
+class _DetailLine extends StatelessWidget {
+  final String label;
+  final String value;
+  const _DetailLine(this.label, this.value);
+
+  @override
+  Widget build(BuildContext context) => Padding(
+        padding: const EdgeInsets.only(bottom: 7),
+        child: RichText(
+          text: TextSpan(
+            style: DefaultTextStyle.of(context).style,
+            children: [
+              TextSpan(
+                text: '$label: ',
+                style: const TextStyle(fontWeight: FontWeight.w600),
+              ),
+              TextSpan(text: value),
+            ],
+          ),
+        ),
+      );
 }
 
 class _Empty extends StatelessWidget {
