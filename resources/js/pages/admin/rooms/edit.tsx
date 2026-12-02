@@ -1,5 +1,5 @@
 import AdminLayout from '@/layouts/admin-layout';
-import { Head, useForm } from '@inertiajs/react';
+import { Head, Link, useForm } from '@inertiajs/react';
 import { FormEventHandler } from 'react';
 
 interface Room {
@@ -28,7 +28,8 @@ export default function EditRoom({ room }: { room: Room }) {
             <Head title={`Edit ${room.room_number}`} />
             {/* mx-auto centers the card horizontally */}
             <div className="mx-auto max-w-md bg-white rounded-2xl border border-neutral-200 p-6">
-                <h2 className="text-lg font-semibold text-neutral-900 mb-5">Edit Room</h2>
+                <h2 className="text-lg font-semibold text-neutral-900 mb-1">Edit Room</h2>
+                <p className="text-sm text-neutral-500 mb-5">Update the room details and its status.</p>
                 <form onSubmit={submit} className="space-y-4">
                     <div>
                         <label className="block text-sm font-medium text-neutral-700 mb-1">Room Number</label>
@@ -70,14 +71,22 @@ export default function EditRoom({ room }: { room: Room }) {
                             <option value="maintenance">Maintenance</option>
                         </select>
                     </div>
-                    <button
-                        type="submit"
-                        disabled={processing}
-                        className="w-full py-2.5 rounded-lg text-white text-sm font-medium"
-                        style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
-                    >
-                        Save Changes
-                    </button>
+                    <div className="flex gap-3 pt-2">
+                        <Link
+                            href="/admin/rooms"
+                            className="flex-1 py-2.5 rounded-lg border border-neutral-300 text-center text-sm text-neutral-600 hover:bg-neutral-50"
+                        >
+                            Cancel
+                        </Link>
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="flex-1 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
+                            style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                        >
+                            {processing ? 'Saving...' : 'Save Changes'}
+                        </button>
+                    </div>
                 </form>
             </div>
         </AdminLayout>

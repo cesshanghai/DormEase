@@ -63,6 +63,7 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
     const [search, setSearch] = useState(filters.search ?? '');
     const [status, setStatus] = useState(filters.status ?? 'all');
     const [showAdd, setShowAdd] = useState(false);
+    const [editRoom, setEditRoom] = useState<Room | null>(null);
     const [qrRoom, setQrRoom] = useState<Room | null>(null);
     const [deleteTarget, setDeleteTarget] = useState<Room | null>(null);
     const [residentsRoom, setResidentsRoom] = useState<Room | null>(null);
@@ -207,13 +208,13 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
                                         >
                                             <QrCode className="w-4 h-4" />
                                         </button>
-                                        <Link
-                                            href={`/admin/rooms/${room.room_id}/edit`}
+                                        <button
                                             title="Edit"
+                                            onClick={() => setEditRoom(room)}
                                             className="p-1.5 rounded-md hover:bg-neutral-100 text-neutral-500"
                                         >
                                             <Pencil className="w-4 h-4" />
-                                        </Link>
+                                        </button>
                                         <button
                                             title="Delete"
                                             onClick={() => setDeleteTarget(room)}
@@ -256,6 +257,7 @@ export default function RoomsIndex({ rooms, filters, summary, base_url }: RoomsI
             </div>
 
             {showAdd && <AddRoomModal onClose={() => setShowAdd(false)} />}
+            {editRoom && <EditRoomModal room={editRoom} onClose={() => setEditRoom(null)} />}
             {qrRoom && <QrModal room={qrRoom} baseUrl={base_url} onClose={() => setQrRoom(null)} />}
             {deleteTarget && <DeleteRoomModal room={deleteTarget} onClose={() => setDeleteTarget(null)} />}
             {residentsRoom && <ResidentsModal room={residentsRoom} onClose={() => setResidentsRoom(null)} />}
@@ -388,11 +390,8 @@ function DeleteRoomModal({ room, onClose }: { room: Room; onClose: () => void })
 
 function QrModal({ room, baseUrl, onClose }: { room: Room; baseUrl?: string; onClose: () => void }) {
     const wrapRef = useRef<HTMLDivElement>(null);
-    // Uses the address the admin opened in the browser (so it follows the current WiFi/IP).
-    // On localhost a phone can't reach it, so fall back to APP_URL from the server.
-    const isLocalOnly = ['localhost', '127.0.0.1', '[::1]'].includes(window.location.hostname);
-    const origin = isLocalOnly ? baseUrl || window.location.origin : window.location.origin;
-    const url = `${origin.replace(/\/$/, '')}/portal/room/${room.room_id}`;
+    // Uses APP_URL from the server; falls back to the browser address if it's missing.
+    const url = `${(baseUrl || window.location.origin).replace(/\/$/, '')}/portal/room/${room.room_id}`;
     const fileName = `qr-${room.room_number.replace(/[^a-z0-9]+/gi, '-').toLowerCase()}`;
 
     const getDataUrl = () => wrapRef.current?.querySelector('canvas')?.toDataURL('image/png') ?? '';
@@ -464,6 +463,95 @@ function QrModal({ room, baseUrl, onClose }: { room: Room; baseUrl?: string; onC
                         <Printer className="w-4 h-4" /> Print
                     </button>
                 </div>
+            </div>
+        </div>
+    );
+}
+
+function EditRoomModal({ room, onClose }: { room: Room; onClose: () => void }) {
+    const { data, setData, put, processing, errors } = useForm({
+        room_number: room.room_number,
+        capacity: room.capacity,
+        monthly_rate: String(room.monthly_rate),
+        status: room.status as string,
+    });
+
+    const submit: FormEventHandler = (e) => {
+        e.preventDefault();
+        put(`/admin/rooms/${room.room_id}`, { preserveScroll: true, onSuccess: () => onClose() });
+    };
+
+    const input =
+        'w-full px-3 py-2 rounded-lg border border-neutral-300 bg-white text-sm text-neutral-900 focus:outline-none focus:ring-2 focus:ring-[#862846]';
+
+    return (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center p-4 z-50">
+            <div className="bg-white rounded-2xl w-full max-w-md p-6 max-h-[92vh] overflow-y-auto">
+                <h2 className="text-lg font-semibold text-neutral-900 mb-1">Edit Room</h2>
+                <p className="text-sm text-neutral-500 mb-5">Update the room details and its status.</p>
+
+                <form onSubmit={submit} className="space-y-4">
+                    <div>
+                        <label className="block text-sm font-medium text-neutral-700 mb-1">Room Number</label>
+                        <input value={data.room_number} onChange={(e) => setData('room_number', e.target.value)} className={input} />
+                        {errors.room_number && <p className="text-rose-500 text-xs mt-1">{errors.room_number}</p>}
+                    </div>
+
+                    <div className="grid grid-cols-2 gap-3">
+                        <div>
+                            <label className="block text-sm font-medium text-neutral-700 mb-1">Bed Capacity</label>
+                            <input
+                                type="number"
+                                min={1}
+                                max={20}
+                                value={data.capacity}
+                                onChange={(e) => setData('capacity', Number(e.target.value))}
+                                className={input}
+                            />
+                            {errors.capacity && <p className="text-rose-500 text-xs mt-1">{errors.capacity}</p>}
+                        </div>
+                        <div>
+                            <label className="block text-sm font-medium text-neutral-700 mb-1">Monthly Rate (₱)</label>
+                            <input
+                                type="number"
+                                min={0}
+                                step="0.01"
+                                value={data.monthly_rate}
+                                onChange={(e) => setData('monthly_rate', e.target.value)}
+                                className={input}
+                            />
+                            {errors.monthly_rate && <p className="text-rose-500 text-xs mt-1">{errors.monthly_rate}</p>}
+                        </div>
+                    </div>
+
+                    <div>
+                        <label className="block text-sm font-medium text-neutral-700 mb-1">Status</label>
+                        <select value={data.status} onChange={(e) => setData('status', e.target.value)} className={input}>
+                            <option value="available">Available</option>
+                            <option value="occupied">Occupied</option>
+                            <option value="maintenance">Maintenance</option>
+                        </select>
+                        {errors.status && <p className="text-rose-500 text-xs mt-1">{errors.status}</p>}
+                    </div>
+
+                    <div className="flex gap-3 pt-2">
+                        <button
+                            type="button"
+                            onClick={onClose}
+                            className="flex-1 py-2.5 rounded-lg border border-neutral-300 text-sm text-neutral-600 hover:bg-neutral-50"
+                        >
+                            Cancel
+                        </button>
+                        <button
+                            type="submit"
+                            disabled={processing}
+                            className="flex-1 py-2.5 rounded-lg text-white text-sm font-medium disabled:opacity-60"
+                            style={{ background: 'linear-gradient(90deg, #b3395a 0%, #862846 100%)' }}
+                        >
+                            {processing ? 'Saving...' : 'Save Changes'}
+                        </button>
+                    </div>
+                </form>
             </div>
         </div>
     );
