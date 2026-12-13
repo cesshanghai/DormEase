@@ -260,7 +260,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                 </button>
             </div>
 
-            {/* Monthly billing: creates one bill per Active resident */}
+            {/* Monthly billing: creates one bill per Active tenant */}
             <div className="mb-6 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-neutral-200 bg-white p-5">
                 <div className="flex items-center gap-3">
                     <div className="flex h-10 w-10 items-center justify-center rounded-full bg-rose-50 text-[#862846]">
@@ -268,7 +268,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                     </div>
                     <div>
                         <p className="text-sm font-semibold text-neutral-900">Monthly Billing</p>
-                        <p className="text-xs text-neutral-500">Creates one bill for every Active resident. Residents who already have a bill that month are skipped.</p>
+                        <p className="text-xs text-neutral-500">Creates one bill for every Active tenant. Tenants who already have a bill that month are skipped.</p>
                     </div>
                 </div>
                 <div className="grid grid-cols-1 items-end gap-3 sm:flex sm:flex-wrap">
@@ -975,7 +975,7 @@ function PaymentFormModal({
                             </Field>
                             {data.type !== 'rent' && data.tenant_id && !utilityBill && (
                                 <p className="mt-1.5 text-xs text-rose-600">
-                                    No unpaid {data.type} bill for this resident. Use “Utility Bill” to generate it first.
+                                    No unpaid {data.type} bill for this tenant. Use “Utility Bill” to generate it first.
                                 </p>
                             )}
                             {utilityBill?.description && <p className="mt-1.5 text-xs text-neutral-500">{utilityBill.description}</p>}
@@ -1307,7 +1307,7 @@ function UtilityBillModal({
                     <>
                         <h2 className="text-base font-semibold text-neutral-900">Generate Utility Bill</h2>
                         <p className="text-sm text-neutral-500 mt-1 mb-4">
-                            Electricity is split between the residents of the room. Water is split between all Active residents.
+                            Electricity is split between the tenants of the room. Water is split between all Active tenants.
                         </p>
 
                         <div className="grid grid-cols-2 gap-1 rounded-lg bg-neutral-100 p-1 mb-4">
@@ -1332,7 +1332,7 @@ function UtilityBillModal({
                                         <option value="">Select room</option>
                                         {rooms.map((r) => (
                                             <option key={r.room_id} value={r.room_id} disabled={r.residents === 0}>
-                                                {r.room_number} · {r.residents} resident{r.residents === 1 ? '' : 's'}
+                                                {r.room_number} · {r.residents} tenant{r.residents === 1 ? '' : 's'}
                                             </option>
                                         ))}
                                     </select>
@@ -1351,7 +1351,7 @@ function UtilityBillModal({
                         <div className="mt-4 rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm space-y-1.5">
                             <div className="flex justify-between">
                                 <span className="text-neutral-500">Split between</span>
-                                <span className="text-neutral-800">{residents} resident{residents === 1 ? '' : 's'}</span>
+                                <span className="text-neutral-800">{residents} tenant{residents === 1 ? '' : 's'}</span>
                             </div>
                             <div className="flex justify-between">
                                 <span className="text-neutral-500">Each pays</span>
@@ -1439,7 +1439,7 @@ function GenerateBillingModal({
                     <>
                         <h2 className="text-base font-semibold text-neutral-900 mb-2">Generate Billing?</h2>
                         <p className="text-sm text-neutral-500 mb-4">
-                            This creates one bill for every Active resident for <span className="font-medium text-neutral-700">{monthLabel}</span>.
+                            This creates one bill for every Active tenant for <span className="font-medium text-neutral-700">{monthLabel}</span>.
                         </p>
 
                         <div className="rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm flex justify-between mb-4 text-left">
@@ -1455,7 +1455,7 @@ function GenerateBillingModal({
 
                         <div className="flex items-start gap-2 rounded-lg bg-amber-50 border border-amber-100 p-3 text-xs text-amber-700 mb-5 text-left">
                             <AlertTriangle className="w-3.5 h-3.5 shrink-0 mt-0.5" />
-                            Amount is each resident&apos;s room rate. Residents who already have a bill that month, or who move in after it, are skipped.
+                            Amount is each tenant&apos;s room rate. Tenants who already have a bill that month, or who move in after it, are skipped.
                         </div>
 
                         <div className="flex gap-3">

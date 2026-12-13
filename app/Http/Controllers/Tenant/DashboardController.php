@@ -111,7 +111,7 @@ class DashboardController extends Controller
             ->orderByDesc('request_id')
             ->limit(10)
             ->get()
-            ->map(fn (MaintenanceRequest $r) => [
+            ->map(fn ($r) => [
                 'request_id' => $r->request_id,
                 'ticket' => '#'.str_pad((string) $r->request_id, 4, '0', STR_PAD_LEFT),
                 'category' => $r->category,

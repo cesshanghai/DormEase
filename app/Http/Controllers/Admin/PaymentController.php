@@ -536,7 +536,7 @@ class PaymentController extends Controller
                 default => 'rent',
             }.' of ₱'.number_format($total, 2)
                 .($fee > 0 ? ' (including a ₱'.number_format($fee, 2).' late fee)' : '')
-                .' is due '.$payment->due_date->format('M d, Y').'.',
+                .' is due '.Carbon::parse($payment->due_date)->format('M d, Y').'.',
             'reminder_sent_at' => now(),
         ]);
 

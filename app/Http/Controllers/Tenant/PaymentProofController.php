@@ -84,7 +84,8 @@ class PaymentProofController extends Controller
                 }
             }
 
-            $url = Storage::disk('public')->url($request->file('proof')->store('receipts', 'public'));
+           $path = $request->file('proof')->store('receipts', 'public');
+           $url = asset('storage/'.$path);
 
             $bill->update([
                 'proof_image_url'  => $url,
