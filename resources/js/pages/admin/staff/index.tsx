@@ -313,7 +313,7 @@ function StaffModal({ staff, onClose }: { staff: Staff | null; onClose: () => vo
                             <input
                                 value={data.contact_number}
                                 onChange={(e) => setData('contact_number', e.target.value)}
-                                placeholder="09171234567"
+                                placeholder="09*******"
                                 className={input}
                             />
                             {err(errors.contact_number)}

@@ -8,6 +8,7 @@ import {
     CheckCircle2,
     ChevronRight,
     Clock,
+    Droplets,
     Eraser,
     Eye,
     FileText,
@@ -25,6 +26,7 @@ import {
     Upload,
     Wrench,
     X,
+    Zap,
 } from 'lucide-react';
 import { FormEventHandler, ReactNode, useCallback, useEffect, useRef, useState } from 'react';
 
@@ -37,7 +39,15 @@ interface Announcement {
 
 interface TenantPayment {
     payment_id: number;
+    type?: 'rent' | 'electricity' | 'water' | string;
+    description?: string | null;
     amount: string;
+    /** Late fee that applies today (or the one saved at upload). Worked out by the server. */
+    late_fee_due?: number;
+    /** amount + late_fee_due: what the tenant should actually pay. */
+    total_due?: number;
+    /** Next date the late fee goes up, and the total late fee from that day. */
+    next_fee?: { starts_on: string; fee: number } | null;
     status: 'pending' | 'paid' | 'overdue' | 'rejected';
     payment_method: string | null;
     due_date: string;
@@ -49,19 +59,17 @@ interface TenantPayment {
     reminder_sent_at?: string | null;
 }
 
-interface UtilityBill {
-    payment_id: number;
-    type: 'electricity' | 'water';
-    description: string | null;
-    amount: number;
-    late_fee: number;
-    status: string;
-    due_date: string;
-    payment_date: string | null;
+interface MaintenanceUpdate {
+    request_id: number;
+    ticket: string;
+    category: string | null;
+    status: 'in_progress' | 'resolved' | string;
+    assigned_to: string | null;
+    created_at: string | null;
+    resolved_at: string | null;
 }
 
 interface Props {
-    utilities?: UtilityBill[];
     room?: { number: string; bed: string; occupied: number; capacity: number } | null;
     rent?: { amount: number; status: 'pending' | 'review' | 'paid' } | null;
     payment?: TenantPayment | null;
@@ -69,6 +77,7 @@ interface Props {
     canUpload?: boolean;
     address?: string | null;
     announcements?: Announcement[];
+    maintenanceUpdates?: MaintenanceUpdate[];
     authorizedSignature?: string | null;
     status?: string | null;
 }
@@ -78,7 +87,7 @@ interface Shared {
     [key: string]: unknown;
 }
 
-type NoticeAction = 'upload' | 'view' | 'receipt' | 'sign' | 'announcements';
+type NoticeAction = 'upload' | 'view' | 'receipt' | 'sign' | 'announcements' | 'reports';
 
 interface Notice {
     id: string;
@@ -101,6 +110,37 @@ const historyBadge = {
 
 const fmtLong = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'long', day: '2-digit', year: 'numeric' });
 const fmtShort = (d: string) => new Date(d).toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric' });
+const peso = (n: number) => `₱${n.toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
+
+/** What the tenant should pay for a bill: the bill plus any late fee that applies. */
+const totalOf = (p: TenantPayment) => Number(p.total_due ?? p.amount);
+
+/** Explains the late fee: what is owed now, and when it goes up (or starts). Same numbers as the admin page. */
+function FeeNote({ p }: { p: TenantPayment }) {
+    if (p.status === 'paid') return null;
+    const fee = Number(p.late_fee_due ?? 0);
+    const next = p.next_fee;
+    if (fee <= 0 && !next) return null;
+
+    return (
+        <div className={`mt-2 rounded-lg px-3 py-2 text-[11px] ${fee > 0 ? 'bg-rose-50 text-rose-700' : 'bg-amber-50 text-amber-700'}`}>
+            {fee > 0 && (
+                <p>
+                    {peso(Number(p.amount))} + {peso(fee)} late fee ={' '}
+                    <span className="font-semibold">{peso(totalOf(p))}</span>
+                    {!p.proof_image_url && ' ang kailangan mong bayaran ngayon.'}
+                </p>
+            )}
+            {next && (
+                <p className={fee > 0 ? 'mt-0.5' : ''}>
+                    {fee > 0
+                        ? `Madadagdagan pa ito simula ${fmtShort(next.starts_on)} (magiging ${peso(next.fee)} ang kabuuang late fee).`
+                        : `May late fee na ${peso(next.fee)} simula ${fmtShort(next.starts_on)}. Magbayad bago nito para walang dagdag.`}
+                </p>
+            )}
+        </div>
+    );
+}
 
 function Modal({ title, onClose, children }: { title: string; onClose: () => void; children: ReactNode }) {
     return (
@@ -306,10 +346,10 @@ export default function Dashboard({
     rent = null,
     payment = null,
     payments = [],
-    utilities = [],
     canUpload = false,
     address = null,
     announcements = [],
+    maintenanceUpdates = [],
     authorizedSignature = null,
     status = null,
 }: Props) {
@@ -325,7 +365,10 @@ export default function Dashboard({
     // The payment the open modal is about: a history row if one was picked, else the latest.
     const active = payments.find((p) => p.payment_id === activeId) ?? payment;
 
-    const openFor = (p: TenantPayment | null, m: 'view' | 'receipt' | 'sign') => {
+    // Electricity / water bills that are not paid yet (rent has its own card above).
+    const utilityDue = payments.filter((p) => !!p.type && p.type !== 'rent' && p.status !== 'paid');
+
+    const openFor = (p: TenantPayment | null, m: 'view' | 'receipt' | 'sign' | 'upload') => {
         setActiveId(p?.payment_id ?? null);
         setModal(m);
     };
@@ -363,7 +406,8 @@ export default function Dashboard({
         pending: { text: 'DUE', cls: 'bg-amber-50 text-amber-600' },
     };
     const badge = badges[rentKey];
-    const amount = payment ? Number(payment.amount) : (rent?.amount ?? 0);
+    // Bill plus any late fee: what the tenant should actually send through GCash.
+    const amount = payment ? totalOf(payment) : (rent?.amount ?? 0);
 
     const shown = showAll ? announcements : announcements.slice(0, 3);
     const historyShown = showAllHistory ? payments : payments.slice(0, 5);
@@ -371,7 +415,7 @@ export default function Dashboard({
     // Notifications are built from what the tenant already sees: rent status and announcements.
     const notices: Notice[] = [];
     if (payment) {
-        const amt = `₱${Number(payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}`;
+        const amt = peso(totalOf(payment));
         const forMonth = new Date(payment.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
         const when = fmtShort(payment.payment_date ?? payment.due_date);
 
@@ -452,6 +496,31 @@ export default function Dashboard({
                 action: 'upload',
             }),
         );
+    // Repair reports: staff started working on it / it was fixed. A status change gets a new id, so it shows as unread again.
+    maintenanceUpdates.forEach((m) => {
+        const what = `${m.category ?? 'Maintenance'} report ${m.ticket}`;
+        if (m.status === 'resolved') {
+            notices.unshift({
+                id: `maintenance-${m.request_id}-resolved`,
+                icon: CheckCircle2,
+                tone: 'bg-emerald-50 text-emerald-600',
+                title: 'Your report was fixed',
+                body: `${what} has been resolved.`,
+                time: fmtShort(m.resolved_at ?? m.created_at ?? new Date().toISOString()),
+                action: 'reports',
+            });
+        } else if (m.status === 'in_progress') {
+            notices.unshift({
+                id: `maintenance-${m.request_id}-in_progress`,
+                icon: Wrench,
+                tone: 'bg-sky-50 text-sky-600',
+                title: 'Work started on your report',
+                body: m.assigned_to ? `${m.assigned_to} is working on ${what}.` : `Staff is working on ${what}.`,
+                time: fmtShort(m.created_at ?? new Date().toISOString()),
+                action: 'reports',
+            });
+        }
+    });
     announcements.slice(0, 10).forEach((a) =>
         notices.push({
             id: `announcement-${a.id}`,
@@ -467,6 +536,8 @@ export default function Dashboard({
     const handleAction = (action: NoticeAction) => {
         if (action === 'announcements') {
             document.getElementById('announcements')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+        } else if (action === 'reports') {
+            router.visit('/tenant/report?tab=reports');
         } else if (action === 'upload') {
             openUpload();
         } else {
@@ -547,6 +618,8 @@ export default function Dashboard({
                                 {payment && rentKey !== 'paid' ? `Due ${fmtShort(payment.due_date)}` : payment ? 'per bed space' : 'No bill yet'}
                             </p>
 
+                            {payment && (payment.type ?? 'rent') === 'rent' && <FeeNote p={payment} />}
+
                             {canUpload && (
                                 <button
                                     onClick={() => openUpload()}
@@ -576,39 +649,81 @@ export default function Dashboard({
                         </section>
                     </div>
 
-                    {/* Electricity & water bills */}
-                    {utilities.length > 0 && (
+                    {/* Electricity / water bills */}
+                    {utilityDue.length > 0 && (
                         <section className="rounded-2xl border border-neutral-200 bg-white p-4">
                             <div className="mb-3 flex items-center justify-between">
-                                <h2 className="text-sm font-semibold text-neutral-900">Electricity &amp; Water</h2>
-                                <span className="text-[11px] text-neutral-400">Pay at the front desk</span>
+                                <h2 className="flex items-center gap-2 text-sm font-semibold text-neutral-900">
+                                    <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-rose-50 text-[#862846]">
+                                        <Zap className="h-4 w-4" />
+                                    </span>
+                                    Utility Bills
+                                    <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[10px] font-semibold text-[#862846]">
+                                        {utilityDue.length}
+                                    </span>
+                                </h2>
+                                <p className="text-[11px] text-neutral-400">
+                                    Total <span className="text-sm font-semibold text-neutral-900">{peso(utilityDue.reduce((n, u) => n + totalOf(u), 0))}</span>
+                                </p>
                             </div>
-                            <ul className="divide-y divide-neutral-100">
-                                {utilities.map((u) => {
-                                    const paid = u.status === 'paid';
-                                    const overdue = !paid && new Date(u.due_date) < new Date(new Date().toLocaleDateString('en-CA'));
-                                    const cls = paid
-                                        ? 'bg-emerald-50 text-emerald-600'
-                                        : overdue
-                                          ? 'bg-rose-50 text-rose-600'
-                                          : 'bg-amber-50 text-amber-600';
+
+                            <ul className="space-y-3">
+                                {utilityDue.map((u) => {
+                                    const inReview = !!u.proof_image_url;
+                                    const late = isPastDue(u);
+                                    const isWater = u.type === 'water';
+                                    const badge = inReview
+                                        ? { text: 'AWAITING VERIFICATION', cls: 'bg-sky-50 text-sky-600' }
+                                        : late
+                                          ? { text: 'OVERDUE', cls: 'bg-rose-50 text-rose-600' }
+                                          : { text: 'DUE', cls: 'bg-amber-50 text-amber-600' };
                                     return (
-                                        <li key={u.payment_id} className="flex items-center justify-between gap-3 py-2.5">
-                                            <div className="min-w-0">
-                                                <p className="truncate text-sm text-neutral-900">
-                                                    {u.description ?? (u.type === 'electricity' ? 'Electricity' : 'Water')}
-                                                </p>
-                                                <p className="text-[11px] text-neutral-500">
-                                                    {paid && u.payment_date ? `Paid ${fmtShort(u.payment_date)}` : `Due ${fmtShort(u.due_date)}`}
-                                                    {u.late_fee > 0 ? ` · incl. ₱${u.late_fee.toLocaleString()} late fee` : ''}
-                                                </p>
-                                            </div>
-                                            <div className="shrink-0 text-right">
-                                                <p className="text-sm font-semibold text-neutral-900">₱{u.amount.toLocaleString()}</p>
-                                                <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${cls}`}>
-                                                    {paid ? 'PAID' : overdue ? 'OVERDUE' : 'DUE'}
+                                        <li key={u.payment_id} className="rounded-xl border border-neutral-200 p-3.5">
+                                            <div className="flex items-start gap-3">
+                                                <span
+                                                    className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${
+                                                        isWater ? 'bg-sky-50 text-sky-600' : 'bg-amber-50 text-amber-600'
+                                                    }`}
+                                                >
+                                                    {isWater ? <Droplets className="h-5 w-5" /> : <Zap className="h-5 w-5" />}
                                                 </span>
+                                                <div className="min-w-0 flex-1">
+                                                    <div className="flex items-start justify-between gap-2">
+                                                        <p className="text-sm font-medium leading-snug text-neutral-900">
+                                                            {u.description ?? (isWater ? 'Water bill' : 'Electricity bill')}
+                                                        </p>
+                                                        <p className="shrink-0 text-base font-semibold text-neutral-900">{peso(totalOf(u))}</p>
+                                                    </div>
+                                                    <div className="mt-1 flex items-center gap-2">
+                                                        <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${badge.cls}`}>{badge.text}</span>
+                                                        <span className="text-[11px] text-neutral-500">Due {fmtShort(u.due_date)}</span>
+                                                    </div>
+                                                </div>
                                             </div>
+
+                                            {isRejected(u) && u.rejection_reason && (
+                                                <p className="mt-2.5 rounded-lg bg-rose-50 px-3 py-2 text-[11px] text-rose-700">
+                                                    Your last proof was rejected: {u.rejection_reason}
+                                                </p>
+                                            )}
+
+                                            <FeeNote p={u} />
+
+                                            {inReview ? (
+                                                <button
+                                                    onClick={() => openFor(u, 'view')}
+                                                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-sky-200 bg-sky-50 py-2 text-xs font-medium text-sky-700 hover:bg-sky-100"
+                                                >
+                                                    <Eye className="h-3.5 w-3.5" /> View Proof
+                                                </button>
+                                            ) : (
+                                                <button
+                                                    onClick={() => openFor(u, 'upload')}
+                                                    className="mt-3 flex w-full items-center justify-center gap-1.5 rounded-lg border border-rose-200 bg-rose-50 py-2 text-xs font-medium text-[#862846] hover:bg-rose-100"
+                                                >
+                                                    <Upload className="h-3.5 w-3.5" /> Upload Proof
+                                                </button>
+                                            )}
                                         </li>
                                     );
                                 })}
@@ -739,11 +854,14 @@ export default function Dashboard({
                                     const inReview = p.status === 'pending' && !!p.proof_image_url;
                                     const b = inReview ? { text: 'AWAITING VERIFICATION', cls: 'bg-sky-50 text-sky-600' } : historyBadge[p.status];
                                     const month = new Date(p.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' });
+                                    const isUtility = !!p.type && p.type !== 'rent';
+                                    const title = isUtility ? (p.description ?? `${p.type === 'water' ? 'Water' : 'Electricity'} bill`) : month;
+                                    const fee = Number(p.late_fee_due ?? 0);
                                     return (
                                         <li key={p.payment_id} className="flex items-center gap-3 py-3">
                                             <div className="min-w-0 flex-1">
                                                 <div className="flex items-center gap-2">
-                                                    <p className="truncate text-sm font-medium text-neutral-900">{month}</p>
+                                                    <p className="truncate text-sm font-medium text-neutral-900">{title}</p>
                                                     <span className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${b.cls}`}>{b.text}</span>
                                                 </div>
                                                 <p className="text-[11px] text-neutral-400">
@@ -758,9 +876,10 @@ export default function Dashboard({
                                             </div>
 
                                             <div className="text-right">
-                                                <p className="text-sm font-semibold text-neutral-900">
-                                                    ₱{Number(p.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}
-                                                </p>
+                                                <p className="text-sm font-semibold text-neutral-900">{peso(totalOf(p))}</p>
+                                                {fee > 0 && p.status !== 'paid' && (
+                                                    <p className="text-[10px] text-rose-600">incl. {peso(fee)} late fee</p>
+                                                )}
                                                 {p.status === 'paid' && (
                                                     <button
                                                         onClick={() => openFor(p, 'receipt')}
@@ -787,7 +906,7 @@ export default function Dashboard({
                 </aside>
             </main>
 
-            {modal === 'upload' && <UploadModal address={address} onClose={closeModal} />}
+            {modal === 'upload' && <UploadModal address={address} bill={active ?? null} onClose={closeModal} />}
 
             {modal === 'view' && active?.proof_image_url && (
                 <Modal title="Your Proof of Payment" onClose={closeModal}>
@@ -797,8 +916,7 @@ export default function Dashboard({
                         className="max-h-80 w-full rounded-lg border border-neutral-200 bg-neutral-50 object-contain"
                     />
                     <p className="mt-3 text-xs text-neutral-500">
-                        {active.payment_method} · ₱{Number(active.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })} · Due{' '}
-                        {fmtShort(active.due_date)}
+                        {active.payment_method} · {peso(totalOf(active))} · Due {fmtShort(active.due_date)}
                     </p>
                     <button onClick={closeModal} className="mt-4 w-full rounded-lg border border-neutral-300 py-2.5 text-sm text-neutral-600">
                         Close
@@ -824,12 +942,18 @@ export default function Dashboard({
 
 /* ---------------- Upload Proof (with amount + signature) ---------------- */
 
-function UploadModal({ address, onClose }: { address: string | null; onClose: () => void }) {
-    const form = useForm<{ proof: File | null; signature: string; address: string }>({
+function UploadModal({ address, bill, onClose }: { address: string | null; bill: TenantPayment | null; onClose: () => void }) {
+    const form = useForm<{ proof: File | null; signature: string; address: string; payment_id: number | null }>({
         proof: null,
         signature: '',
         address: address ?? '',
+        payment_id: bill?.payment_id ?? null,
     });
+    const billLabel = bill
+        ? bill.type && bill.type !== 'rent'
+            ? (bill.description ?? (bill.type === 'water' ? 'Water bill' : 'Electricity bill'))
+            : `Rent · ${new Date(bill.due_date).toLocaleDateString('en-US', { month: 'long', year: 'numeric' })}`
+        : null;
 
     const send: FormEventHandler = (e) => {
         e.preventDefault();
@@ -837,12 +961,25 @@ function UploadModal({ address, onClose }: { address: string | null; onClose: ()
             forceFormData: true,
             preserveScroll: true,
             onSuccess: () => onClose(),
+            // The page may be out of date (bill changed since it loaded): pull the latest bill data
+            // so the screen matches the server, and keep the modal open to show the error.
+            onError: () =>
+                router.reload({
+                    only: ['rent', 'payment', 'payments', 'canUpload'],
+                }),
         });
     };
 
     return (
         <Modal title="Upload Proof of Payment" onClose={onClose}>
             <form onSubmit={send} className="space-y-4">
+                {bill && billLabel && (
+                    <div className="flex items-center justify-between rounded-lg bg-neutral-50 px-3 py-2 text-xs">
+                        <span className="font-medium text-neutral-800">{billLabel}</span>
+                        <span className="font-semibold text-[#862846]">{peso(totalOf(bill))}</span>
+                    </div>
+                )}
+                {bill && <FeeNote p={bill} />}
                 <div>
                     <label className="mb-1 block text-xs font-medium text-neutral-700">Proof photo</label>
                     <input
@@ -900,8 +1037,7 @@ function SignModal({ payment, onClose }: { payment: TenantPayment; onClose: () =
         <Modal title="Sign Your Payment" onClose={onClose}>
             <form onSubmit={save} className="space-y-4">
                 <p className="text-xs text-neutral-500">
-                    Sign in the box below. Your signature appears on the official receipt for ₱
-                    {Number(payment.amount).toLocaleString('en-PH', { minimumFractionDigits: 2 })}.
+                    Sign in the box below. Your signature appears on the official receipt for {peso(totalOf(payment))}.
                 </p>
                 <SignaturePad onChange={(v) => form.setData('signature', v)} />
                 {Object.values(form.errors).map((m) => (

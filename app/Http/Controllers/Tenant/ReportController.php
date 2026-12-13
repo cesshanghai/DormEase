@@ -53,7 +53,40 @@ class ReportController extends Controller
             'room' => $profile?->room?->room_number,
             'categories' => self::CATEGORIES,
             'submitted' => $request->session()->get('submitted'),
+            'reports' => $this->myReports($profile?->tenant_id),
+            'tab' => $request->query('tab') === 'reports' ? 'reports' : 'new',
         ]);
+    }
+
+    /**
+     * Every ticket this tenant reported, newest first, with its progress.
+     * status: pending (waiting for admin) -> in_progress (assigned to staff) -> resolved (fixed).
+     */
+    private function myReports(?int $tenantId): array
+    {
+        if (! $tenantId) {
+            return [];
+        }
+
+        return MaintenanceRequest::with(['assignee:user_id,full_name', 'room:room_id,room_number'])
+            ->where('tenant_id', $tenantId)
+            ->orderByDesc('created_at')
+            ->limit(50)
+            ->get()
+            ->map(fn (MaintenanceRequest $r) => [
+                'request_id' => $r->request_id,
+                'ticket' => '#'.str_pad((string) $r->request_id, 4, '0', STR_PAD_LEFT),
+                'category' => $r->category,
+                'priority' => $r->priority,
+                'description' => $r->description,
+                'photo_url' => $r->photo_url,
+                'status' => $r->status,
+                'room' => $r->room?->room_number,
+                'assigned_to' => $r->assignee?->full_name,
+                'created_at' => $r->created_at?->format('M d, Y g:i A'),
+                'resolved_at' => $r->resolved_at?->format('M d, Y g:i A'),
+            ])
+            ->all();
     }
 
     /**

@@ -6,6 +6,8 @@ import {
     Building2,
     Camera,
     CheckCircle2,
+    ClipboardList,
+    Clock,
     Droplet,
     DoorOpen,
     Image as ImageIcon,
@@ -14,6 +16,7 @@ import {
     ShieldCheck,
     Sparkles,
     Wand2,
+    Wrench,
     Zap,
 } from 'lucide-react';
 import { FormEventHandler, useEffect, useRef, useState } from 'react';
@@ -25,11 +28,39 @@ interface Submitted {
     status: string;
 }
 
+interface Report {
+    request_id: number;
+    ticket: string;
+    category: string | null;
+    priority: string | null;
+    description: string;
+    photo_url: string | null;
+    status: string;
+    room: string | null;
+    assigned_to: string | null;
+    created_at: string | null;
+    resolved_at: string | null;
+}
+
 interface Props {
     room: string | null;
     categories: string[];
     submitted: Submitted | null;
+    reports?: Report[];
+    tab?: 'new' | 'reports';
 }
+
+const statusInfo: Record<string, { label: string; badge: string; Icon: typeof Clock }> = {
+    pending: { label: 'Pending', badge: 'bg-amber-50 text-amber-600', Icon: Clock },
+    in_progress: { label: 'In Progress', badge: 'bg-blue-50 text-blue-600', Icon: Wrench },
+    resolved: { label: 'Fixed', badge: 'bg-emerald-50 text-emerald-600', Icon: CheckCircle2 },
+};
+
+const statusNote = (r: Report) => {
+    if (r.status === 'resolved') return r.resolved_at ? `Fixed on ${r.resolved_at}` : 'This issue has been fixed.';
+    if (r.status === 'in_progress') return r.assigned_to ? `${r.assigned_to} is working on this.` : 'A staff member is working on this.';
+    return 'Waiting for the admin to assign a staff member.';
+};
 
 const categoryIcon: Record<string, typeof Droplet> = {
     Plumbing: Droplet,
@@ -97,7 +128,8 @@ function detectCategory(text: string, available: string[]): string | null {
 // The room value may already read "Room 1", so avoid showing "Room Room 1".
 const roomLabel = (room: string) => (/^room\b/i.test(room.trim()) ? room.trim() : `Room ${room}`);
 
-export default function ReportIssue({ room, categories, submitted }: Props) {
+export default function ReportIssue({ room, categories, submitted, reports = [], tab = 'new' }: Props) {
+    const [view, setView] = useState<'new' | 'list'>(tab === 'reports' ? 'list' : 'new');
     const [step, setStep] = useState(1);
     const [preview, setPreview] = useState<string | null>(null);
     const [localError, setLocalError] = useState('');
@@ -239,7 +271,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
         <div className="min-h-screen md:h-screen md:overflow-hidden bg-white md:bg-neutral-50 flex md:items-center md:justify-center md:p-4">
             <Head title="Report an Issue | DormEase" />
 
-            <div className="w-full md:max-w-3xl md:grid md:grid-cols-[0.8fr_1.2fr] md:rounded-2xl md:overflow-hidden md:shadow-[0_8px_25px_rgba(0,0,0,0.12)] flex justify-center md:block">
+            <div className="w-full md:max-w-3xl md:h-[680px] md:max-h-[calc(100vh-2rem)] md:grid md:grid-cols-[0.8fr_1.2fr] md:rounded-2xl md:overflow-hidden md:shadow-[0_8px_25px_rgba(0,0,0,0.12)] flex justify-center md:block">
                 {/* Desktop side panel */}
                 <div
                     className="hidden md:flex flex-col justify-between p-7 text-white"
@@ -282,7 +314,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                 </div>
 
                 {/* Content */}
-                <div className="w-full max-w-md md:max-w-none bg-white flex flex-col md:justify-center md:px-8 md:py-6 min-h-screen md:min-h-0">
+                <div className="w-full max-w-md md:max-w-none bg-white flex flex-col md:justify-start md:px-8 md:py-6 min-h-screen md:min-h-0 md:overflow-hidden">
                     <div className="px-5 md:px-0 pt-5 md:pt-0 flex items-center justify-between">
                         {step === 2 && !done ? (
                             <button type="button" onClick={() => setStep(1)} className="flex items-center gap-2 text-sm text-gray-800">
@@ -293,20 +325,111 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                 <ArrowLeft className="w-4 h-4" /> Report an Issue
                             </Link>
                         )}
-                        <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-[#9d234d]">
-                            STEP {currentStep} OF 3
-                        </span>
+                        {view === 'new' && (
+                            <span className="text-[10px] font-semibold px-2.5 py-1 rounded-full bg-rose-100 text-[#9d234d]">
+                                STEP {currentStep} OF 3
+                            </span>
+                        )}
                     </div>
 
-                    <div className="px-5 md:px-0 mt-3">
-                        <div className="h-1 rounded-full bg-neutral-200 overflow-hidden">
-                            <div className="h-full bg-[#862846] transition-all" style={{ width: `${(currentStep / 3) * 100}%` }} />
+                    {/* Tabs: new report / my reports */}
+                    <div className="px-5 md:px-0 mt-3 grid grid-cols-2 gap-1 rounded-xl bg-neutral-100 p-1 text-sm font-medium">
+                        <button
+                            type="button"
+                            onClick={() => setView('new')}
+                            className={`rounded-lg py-2 transition ${view === 'new' ? 'bg-white text-[#862846] shadow-sm' : 'text-gray-500'}`}
+                        >
+                            New Report
+                        </button>
+                        <button
+                            type="button"
+                            onClick={() => setView('list')}
+                            className={`rounded-lg py-2 transition flex items-center justify-center gap-1.5 ${
+                                view === 'list' ? 'bg-white text-[#862846] shadow-sm' : 'text-gray-500'
+                            }`}
+                        >
+                            My Reports
+                            {reports.length > 0 && (
+                                <span className="text-[10px] px-1.5 py-0.5 rounded-full bg-rose-100 text-[#9d234d]">{reports.length}</span>
+                            )}
+                        </button>
+                    </div>
+
+                    {view === 'new' && (
+                        <div className="px-5 md:px-0 mt-3">
+                            <div className="h-1 rounded-full bg-neutral-200 overflow-hidden">
+                                <div className="h-full bg-[#862846] transition-all" style={{ width: `${(currentStep / 3) * 100}%` }} />
+                            </div>
                         </div>
-                    </div>
+                    )}
 
-                    <div className="px-5 md:px-0 mt-4 md:mt-3 flex-1 flex flex-col pb-6 md:pb-0">
+                    <div className="px-5 md:px-0 mt-4 md:mt-3 flex-1 flex flex-col pb-6 md:pb-0 md:min-h-0 md:overflow-y-auto">
+                        {/* MY REPORTS */}
+                        {view === 'list' && (
+                            <div className="flex-1">
+                                <h1 className="text-lg font-semibold text-gray-900">My Reports</h1>
+                                <p className="mt-1 text-sm text-gray-500">Track the issues you reported and see when they are fixed.</p>
+
+                                {reports.length === 0 ? (
+                                    <div className="mt-6 flex flex-col items-center text-center rounded-2xl border border-dashed border-neutral-300 p-8">
+                                        <ClipboardList className="w-8 h-8 text-gray-300" />
+                                        <p className="mt-3 text-sm font-medium text-gray-700">No reports yet</p>
+                                        <button
+                                            type="button"
+                                            onClick={() => setView('new')}
+                                            className="mt-2 text-xs font-medium text-[#9d234d] hover:underline"
+                                        >
+                                            Report an issue
+                                        </button>
+                                    </div>
+                                ) : (
+                                    <ul className="mt-4 space-y-3">
+                                        {reports.map((r) => {
+                                            const info = statusInfo[r.status] ?? statusInfo.pending;
+                                            const Icon = categoryIcon[r.category ?? ''] ?? Sparkles;
+                                            return (
+                                                <li key={r.request_id} className="rounded-2xl border border-neutral-200 p-3.5 text-sm">
+                                                    <div className="flex items-start gap-3">
+                                                        <div className="w-14 h-14 rounded-xl bg-neutral-100 overflow-hidden shrink-0 flex items-center justify-center">
+                                                            {r.photo_url ? (
+                                                                <img src={r.photo_url} alt="" className="w-full h-full object-cover" />
+                                                            ) : (
+                                                                <Icon className="w-5 h-5 text-gray-400" />
+                                                            )}
+                                                        </div>
+                                                        <div className="flex-1 min-w-0">
+                                                            <div className="flex items-center justify-between gap-2">
+                                                                <p className="font-semibold text-gray-900 flex items-center gap-1.5">
+                                                                    <Icon className="w-3.5 h-3.5 text-[#9d234d]" /> {r.category ?? 'General'}
+                                                                </p>
+                                                                <span className={`shrink-0 flex items-center gap-1 text-[11px] px-2.5 py-1 rounded-full ${info.badge}`}>
+                                                                    <info.Icon className="w-3 h-3" /> {info.label}
+                                                                </span>
+                                                            </div>
+                                                            <p className="text-[11px] text-gray-400 mt-0.5">
+                                                                {r.ticket}
+                                                                {r.created_at ? ` · ${r.created_at}` : ''}
+                                                            </p>
+                                                        </div>
+                                                    </div>
+                                                    <p className="mt-2.5 text-gray-600 line-clamp-2">{r.description}</p>
+                                                    <p
+                                                        className={`mt-2 text-xs rounded-lg px-3 py-2 ${
+                                                            r.status === 'resolved' ? 'bg-emerald-50 text-emerald-700' : 'bg-neutral-100 text-gray-600'
+                                                        }`}
+                                                    >
+                                                        {statusNote(r)}
+                                                    </p>
+                                                </li>
+                                            );
+                                        })}
+                                    </ul>
+                                )}
+                            </div>
+                        )}
+
                         {/* STEP 3: success */}
-                        {done && submitted && (
+                        {view === 'new' && done && submitted && (
                             <div className="flex-1 flex flex-col">
                                 <div className="flex flex-col items-center text-center pt-4">
                                     <div className="w-20 h-20 rounded-full bg-emerald-50 flex items-center justify-center">
@@ -341,7 +464,14 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                                     </div>
                                 </div>
 
-                                <div className="mt-auto pt-6">
+                                <div className="mt-auto pt-6 space-y-2">
+                                    <button
+                                        type="button"
+                                        onClick={() => setView('list')}
+                                        className="w-full h-[48px] rounded-xl border border-[#862846] text-[#862846] text-sm font-semibold flex items-center justify-center gap-2"
+                                    >
+                                        <ClipboardList className="w-4 h-4" /> View My Reports
+                                    </button>
                                     <Link
                                         href="/tenant/dashboard"
                                         className="w-full h-[48px] rounded-xl bg-[#862846] hover:bg-[#6f1f3a] text-white text-sm font-semibold flex items-center justify-center gap-2"
@@ -353,7 +483,7 @@ export default function ReportIssue({ room, categories, submitted }: Props) {
                         )}
 
                         {/* STEPS 1 & 2 */}
-                        {!done && (
+                        {view === 'new' && !done && (
                             <>
                                 <div
                                     className="rounded-2xl px-4 py-3.5 md:py-2.5 text-white flex items-center gap-3"

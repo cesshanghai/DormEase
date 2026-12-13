@@ -56,6 +56,8 @@ interface Payment {
     description?: string | null;
     amount: string;
     late_fee?: string | null;
+    /** Late fee that applies today to an unpaid bill (worked out by the server, not saved). */
+    late_fee_due?: number;
     due_date: string;
     payment_date: string | null;
     payment_method: string | null;
@@ -78,6 +80,7 @@ interface UnpaidTenant {
     room: string | null;
     amount: string;
     due_date: string;
+    late_fee_due?: number;
     payment_id: number | null; // null = no bill created yet
     has_proof: boolean;
 }
@@ -98,6 +101,7 @@ interface Props {
         pending_verification: number;
         pending_count: number;
         overdue_amount: number;
+        overdue_fees?: number;
         overdue_count: number;
         paid_late_count?: number;
         paid_late_amount?: number;
@@ -112,6 +116,19 @@ const statusStyle: Record<string, string> = {
     overdue: 'bg-rose-50 text-rose-600',
     rejected: 'bg-neutral-100 text-neutral-500',
 };
+
+/**
+ * Status pill: the dot and the label always stay on one line, even in a narrow column.
+ * The dot takes the text color (bg-current), so it matches Paid / Overdue / Pending automatically.
+ */
+function StatusBadge({ cls, children }: { cls: string; children: ReactNode }) {
+    return (
+        <span className={`inline-flex items-center gap-1.5 whitespace-nowrap rounded-full px-2.5 py-1 text-xs capitalize ${cls}`}>
+            <span className="h-1.5 w-1.5 shrink-0 rounded-full bg-current" />
+            {children}
+        </span>
+    );
+}
 
 /** Same rule as App\Support\Billing::lateFee(): grace until the 5th, then 100 (up to 15 days), then 150. */
 const GRACE_DAYS = 4; // through the 5th for a bill due on the 1st
@@ -325,6 +342,9 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                             ● {summary.paid_late_count ?? 0} paid late{(summary.paid_late_amount ?? 0) > 0 ? ` · ${money(summary.paid_late_amount ?? 0)}` : ''}
                         </span>
                     </div>
+                    {(summary.overdue_fees ?? 0) > 0 && (
+                        <p className="mt-1.5 text-[10px] text-rose-600">Includes {money(summary.overdue_fees ?? 0)} in late fees so far</p>
+                    )}
                 </div>
                 <div className="bg-white rounded-xl border border-neutral-200 p-5">
                     <p className="text-xs text-neutral-400 uppercase tracking-wide mb-1">Billing Period</p>
@@ -393,6 +413,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                             {noBillRows.map((u) => {
                                 const late = daysLateUnpaid(u.due_date);
                                 const until = daysUntilDue(u.due_date);
+                                const fee = Number(u.late_fee_due ?? 0);
                                 return (
                                     <tr key={`nobill-${u.tenant_id}`} className="bg-rose-50/30">
                                         <td className="px-5 py-4">
@@ -407,11 +428,18 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                                             </div>
                                         </td>
                                         <td className="px-5 py-4 text-neutral-600">{u.room ?? '—'}</td>
-                                        <td className="px-5 py-4 text-neutral-900 font-medium">{money(Number(u.amount))}</td>
+                                        <td className="px-5 py-4 text-neutral-900 font-medium">
+                                            {money(Number(u.amount) + fee)}
+                                            {fee > 0 && (
+                                                <p className="text-[10px] font-normal text-rose-600">
+                                                    {money(Number(u.amount))} + {money(fee)} late fee
+                                                </p>
+                                            )}
+                                        </td>
                                         <td className="px-5 py-4 text-neutral-400">—</td>
                                         <td className="px-5 py-4 text-neutral-600">{fmtDate(u.due_date)}</td>
                                         <td className="px-5 py-4">
-                                            <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${statusStyle.pending}`}>● pending</span>
+                                            <StatusBadge cls={statusStyle.pending}>pending</StatusBadge>
                                             {late > 0 ? (
                                                 <p className="mt-1 text-[10px] font-medium text-rose-600">
                                                     {late} day{late > 1 ? 's' : ''} late
@@ -437,6 +465,8 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                             {visiblePayments.map((p) => {
                                 const lateFee = Number(p.late_fee ?? 0);
                                 const paid = p.status === 'paid';
+                                // Late fee that has built up on an unpaid bill so far (0 once paid).
+                                const accrued = paid ? 0 : Number(p.late_fee_due ?? 0);
                                 const lateDays = paid ? 0 : daysLateUnpaid(p.due_date);
                                 const untilDue = daysUntilDue(p.due_date);
                                 // Bill label: Due / Awaiting verification / Overdue / Paid
@@ -468,7 +498,12 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                                         </td>
                                         <td className="px-5 py-4 text-neutral-600">{p.tenant.room?.room_number ?? '—'}</td>
                                         <td className="px-5 py-4 text-neutral-900 font-medium">
-                                            {money(Number(p.amount))}
+                                            {money(Number(p.amount) + accrued)}
+                                            {accrued > 0 && (
+                                                <p className="text-[10px] font-normal text-rose-600">
+                                                    {money(Number(p.amount))} + {money(accrued)} late fee
+                                                </p>
+                                            )}
                                             {lateFee > 0 && (
                                                 <p className="text-[10px] font-normal text-amber-600">incl. {money(lateFee)} late fee</p>
                                             )}
@@ -484,7 +519,7 @@ export default function PaymentsIndex({ payments, tenants, unpaid, utilityBills 
                                         </td>
                                         <td className="px-5 py-4 text-neutral-600">{fmtDate(p.due_date)}</td>
                                         <td className="px-5 py-4">
-                                            <span className={`text-xs px-2.5 py-1 rounded-full capitalize ${labelCls}`}>● {label}</span>
+                                            <StatusBadge cls={labelCls}>{label}</StatusBadge>
                                             {paid ? (
                                                 (() => {
                                                     const late = daysPaidLate(p.payment_date, p.due_date);
@@ -832,7 +867,7 @@ function PaymentFormModal({
                         {isEdit ? (
                             <>
                                 <p className="text-[11px] uppercase tracking-wide text-neutral-400">Status after saving</p>
-                                <span className={`inline-block rounded-full px-2.5 py-0.5 text-xs capitalize ${statusStyle[afterStatus]}`}>● {afterStatus}</span>
+                                <StatusBadge cls={statusStyle[afterStatus]}>{afterStatus}</StatusBadge>
                                 {afterStatus === 'paid' && (
                                     <span className={`ml-1.5 text-[11px] ${editLate > 0 ? 'text-amber-600' : 'text-emerald-600'}`}>
                                         {editLate > 0 ? `Paid ${editLate} day${editLate > 1 ? 's' : ''} late` : 'On time'}
@@ -947,7 +982,11 @@ function PaymentFormModal({
                         </div>
                     )}
                     <div className="grid grid-cols-2 gap-3">
-                        <Field label={isEdit ? 'Amount (₱)' : 'Amount (₱) *'} error={errors.amount}>
+                        <Field
+                            label={isEdit ? 'Amount (₱)' : 'Amount (₱) *'}
+                            error={errors.amount}
+                            hint={isEdit ? undefined : 'Bill amount only. The late fee is added automatically.'}
+                        >
                             <input
                                 type="number"
                                 step="0.01"
@@ -1059,7 +1098,11 @@ function ReminderModal({ payment, onClose }: { payment: Payment; onClose: () => 
     const [processing, setProcessing] = useState(false);
 
     const isLate = new Date(payment.due_date.slice(0, 10)) < new Date(new Date().toLocaleDateString('en-CA'));
-    const message = `Hi ${payment.tenant.user.full_name.split(' ')[0]}, this is a friendly reminder that your ${payment.type === 'electricity' ? 'electricity bill' : payment.type === 'water' ? 'water bill' : 'rent'} of ${money(Number(payment.amount))} for Room ${payment.tenant.room?.room_number ?? '—'} ${isLate ? 'is now overdue' : 'is due'}. Please settle on or before ${fmtDate(payment.due_date)}, or upload your proof of payment through the app.`;
+    // What is owed today: the bill plus any late fee that has built up.
+    const fee = Number(payment.late_fee_due ?? 0);
+    const totalDue = Number(payment.amount) + fee;
+    const owed = fee > 0 ? `${money(totalDue)} (${money(Number(payment.amount))} + ${money(fee)} late fee)` : money(totalDue);
+    const message = `Hi ${payment.tenant.user.full_name.split(' ')[0]}, this is a friendly reminder that your ${payment.type === 'electricity' ? 'electricity bill' : payment.type === 'water' ? 'water bill' : 'rent'} of ${owed} for Room ${payment.tenant.room?.room_number ?? '—'} ${isLate ? 'is now overdue' : 'is due'}. Please settle on or before ${fmtDate(payment.due_date)}, or upload your proof of payment through the app.`;
 
     const send = () => {
         router.post(`/admin/payments/${payment.payment_id}/remind`, { message }, {
@@ -1091,11 +1134,14 @@ function ReminderModal({ payment, onClose }: { payment: Payment; onClose: () => 
                     <div className="flex justify-between items-center mt-2">
                         <div>
                             <p className="text-xs text-neutral-400">OUTSTANDING DUES</p>
-                            <p className="text-xl font-semibold text-[#862846]">{money(Number(payment.amount))}</p>
+                            <p className="text-xl font-semibold text-[#862846]">{money(totalDue)}</p>
+                            {fee > 0 && (
+                                <p className="text-[11px] text-rose-600">
+                                    {money(Number(payment.amount))} + {money(fee)} late fee
+                                </p>
+                            )}
                         </div>
-                        <span className="text-xs px-2 py-1 rounded-full bg-rose-50 text-rose-600">
-                            ● Due {fmtDate(payment.due_date)}
-                        </span>
+                        <StatusBadge cls="bg-rose-50 text-rose-600">Due {fmtDate(payment.due_date)}</StatusBadge>
                     </div>
                 </div>
 
@@ -1196,7 +1242,7 @@ function RejectModal({ payment, onClose }: { payment: Payment; onClose: () => vo
     );
 }
 
-/* ---------------- Confirm Payment Verification ---------------- */
+/* ---------------- Generate Utility Bill ---------------- */
 
 function UtilityBillModal({
     rooms,
@@ -1342,6 +1388,8 @@ function UtilityBillModal({
     );
 }
 
+/* ---------------- Generate Monthly Billing ---------------- */
+
 function GenerateBillingModal({
     month,
     dueDate,
@@ -1430,8 +1478,14 @@ function GenerateBillingModal({
     );
 }
 
+/* ---------------- Confirm Payment Verification ---------------- */
+
 function VerifyModal({ payment, onClose }: { payment: Payment; onClose: () => void }) {
     const [processing, setProcessing] = useState(false);
+
+    // The fee saved when the tenant uploaded the proof is added to the amount on verify.
+    const fee = Number(payment.late_fee ?? 0);
+    const total = Number(payment.amount) + fee;
 
     const confirm = () => {
         router.post(`/admin/payments/${payment.payment_id}/verify`, {}, {
@@ -1450,8 +1504,13 @@ function VerifyModal({ payment, onClose }: { payment: Payment; onClose: () => vo
                 </div>
                 <h2 className="text-base font-semibold text-neutral-900 mb-2">Confirm Payment Verification</h2>
                 <p className="text-sm text-neutral-500 mb-4">
-                    Confirm this payment of {money(Number(payment.amount))} from {payment.tenant.user.full_name} for Room{' '}
+                    Confirm this payment of {money(total)} from {payment.tenant.user.full_name} for Room{' '}
                     {payment.tenant.room?.room_number ?? '—'}?
+                    {fee > 0 && (
+                        <span className="mt-1 block text-xs text-amber-600">
+                            {money(Number(payment.amount))} + {money(fee)} late fee
+                        </span>
+                    )}
                 </p>
 
                 <div className="rounded-lg bg-neutral-50 border border-neutral-200 p-3 text-sm flex justify-between mb-4 text-left">
@@ -1493,6 +1552,10 @@ function VerifyModal({ payment, onClose }: { payment: Payment; onClose: () => vo
 function ProofModal({ payment, onClose, onReject }: { payment: Payment; onClose: () => void; onReject: () => void }) {
     const [processing, setProcessing] = useState(false);
 
+    // Bill amount plus the late fee saved when the tenant uploaded this proof.
+    const fee = Number(payment.late_fee ?? 0);
+    const total = Number(payment.amount) + fee;
+
     const approve = () => {
         router.post(`/admin/payments/${payment.payment_id}/verify`, {}, {
             preserveScroll: true,
@@ -1529,7 +1592,8 @@ function ProofModal({ payment, onClose, onReject }: { payment: Payment; onClose:
                     </div>
                     <div className="text-right">
                         <p className="text-xs text-neutral-400">Total Paid</p>
-                        <p className="text-[#862846] font-semibold">{money(Number(payment.amount))}</p>
+                        <p className="text-[#862846] font-semibold">{money(total)}</p>
+                        {fee > 0 && <p className="text-[10px] text-amber-600">{money(Number(payment.amount))} + {money(fee)} late fee</p>}
                     </div>
                     <div>
                         <p className="text-xs text-neutral-400">Due Date</p>
@@ -1537,9 +1601,7 @@ function ProofModal({ payment, onClose, onReject }: { payment: Payment; onClose:
                     </div>
                     <div className="text-right">
                         <p className="text-xs text-neutral-400">Status</p>
-                        <span className={`text-xs px-2 py-0.5 rounded-full capitalize ${statusStyle[payment.status]}`}>
-                            ● {payment.status}
-                        </span>
+                        <StatusBadge cls={statusStyle[payment.status]}>{payment.status}</StatusBadge>
                     </div>
                 </div>
 

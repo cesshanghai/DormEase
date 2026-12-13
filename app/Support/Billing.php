@@ -88,18 +88,8 @@ class Billing
      */
     public static function utilityLateFee($dueDate, $paidOn): float
     {
-        $due = Carbon::parse($dueDate)->startOfDay();
+        [$first, $second] = self::utilityCutoffs($dueDate);
         $paid = Carbon::parse($paidOn)->startOfDay();
-
-        $first = $due->copy()->day(15);
-        if ($first->lt($due)) {
-            $first = $due->copy();
-        }
-
-        $second = $due->copy()->day(min(30, $due->daysInMonth));
-        if ($second->lt($due)) {
-            $second = $due->copy();
-        }
 
         $fee = 0.0;
 
@@ -112,5 +102,55 @@ class Billing
         }
 
         return $fee;
+    }
+
+    /** The two "last safe days" for a utility bill: [after-this-day first fee, after-this-day cutoff fee]. */
+    private static function utilityCutoffs($dueDate): array
+    {
+        $due = Carbon::parse($dueDate)->startOfDay();
+
+        $first = $due->copy()->day(15);
+        if ($first->lt($due)) {
+            $first = $due->copy();
+        }
+
+        $second = $due->copy()->day(min(30, $due->daysInMonth));
+        if ($second->lt($due)) {
+            $second = $due->copy();
+        }
+
+        return [$first, $second];
+    }
+
+    /**
+     * Next point where the late fee goes up, for the "heads up" note shown to tenants.
+     * Returns ['starts_on' => 'Y-m-d', 'fee' => total fee from that day], or null if already at the highest.
+     */
+    public static function nextLateFeeStep($dueDate, $paidOn, string $type = 'rent'): ?array
+    {
+        $due = Carbon::parse($dueDate)->startOfDay();
+        $paid = Carbon::parse($paidOn)->startOfDay();
+
+        if ($type === 'rent') {
+            $steps = [
+                [$due->copy()->addDays(self::GRACE_DAYS), self::LATE_FEE_FIRST],
+                [$due->copy()->addDays(15), self::LATE_FEE_FIRST + self::LATE_FEE_CUTOFF],
+            ];
+        } else {
+            [$first, $second] = self::utilityCutoffs($dueDate);
+            $steps = [
+                [$first, self::UTILITY_FEE_FIRST],
+                [$second, self::UTILITY_FEE_FIRST + self::UTILITY_FEE_CUTOFF],
+            ];
+        }
+
+        // The fee applies when paid AFTER the step date, so it starts the day after.
+        foreach ($steps as [$lastSafeDay, $fee]) {
+            if ($paid->lte($lastSafeDay)) {
+                return ['starts_on' => $lastSafeDay->copy()->addDay()->toDateString(), 'fee' => $fee];
+            }
+        }
+
+        return null;
     }
 }

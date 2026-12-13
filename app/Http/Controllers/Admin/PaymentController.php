@@ -65,6 +65,14 @@ class PaymentController extends Controller
             ->paginate(10)
             ->withQueryString();
 
+        // Unpaid bills past their due date grow on their own: send the late fee that applies today.
+        // (Nothing is saved; it is worked out from the house rules every time the page loads.)
+        $list->getCollection()->transform(function (Payment $p) {
+            $p->setAttribute('late_fee_due', $this->accruedLateFee($p));
+
+            return $p;
+        });
+
         $paidThisPeriod = (clone $base)->where('status', 'paid');
         $collected = (float) (clone $paidThisPeriod)->sum('amount');
         $paidLateQuery = (clone $paidThisPeriod)->whereColumn('payment_date', '>', 'due_date');
@@ -76,6 +84,10 @@ class PaymentController extends Controller
             ->whereNotNull('proof_image_url')
             ->where('proof_image_url', '!=', '');
         $late = $isLate(Payment::query());
+
+        // Everything unpaid and past due, plus the late fees that have built up on it.
+        $overdueBills = (clone $late)->get();
+        $overdueFees = (float) $overdueBills->sum(fn (Payment $p) => $this->accruedLateFee($p));
 
         return Inertia::render('admin/payments/index', [
             'payments' => $list,
@@ -125,8 +137,9 @@ class PaymentController extends Controller
                 'target_pct' => $target > 0 ? (int) round($collected / $target * 100) : 0,
                 'pending_verification' => (float) $pending->sum('amount'),
                 'pending_count' => $pending->count(),
-                'overdue_amount' => (float) $late->sum('amount'),
-                'overdue_count' => (clone $late)->distinct()->count('tenant_id'),
+                'overdue_amount' => (float) $overdueBills->sum('amount') + $overdueFees,
+                'overdue_fees' => $overdueFees,
+                'overdue_count' => $overdueBills->pluck('tenant_id')->unique()->count(),
                 'paid_late_count' => $paidLate,
                 'paid_late_amount' => $paidLateAmount,
             ],
@@ -134,6 +147,20 @@ class PaymentController extends Controller
             'authorizedSignature' => SettingsController::signature(),
             'status' => session('status'),
         ]);
+    }
+
+    /**
+     * The late fee that applies to a bill if it were paid today.
+     * Paid bills already have their fee saved, and a bill with a proof waiting for verification
+     * had its fee saved on the day the proof was uploaded, so neither grows any more.
+     */
+    private function accruedLateFee(Payment $p): float
+    {
+        if ($p->status === 'paid' || ! empty($p->proof_image_url)) {
+            return 0.0;
+        }
+
+        return Billing::lateFee($p->due_date, now()->toDateString(), $p->type ?? 'rent');
     }
 
     /**
@@ -206,6 +233,10 @@ class PaymentController extends Controller
                     'room' => $t->room?->room_number,
                     'amount' => $amount,
                     'due_date' => $dueDate,
+                    // Late fee that applies today (grows once the due date and grace period have passed).
+                    'late_fee_due' => $bill
+                        ? $this->accruedLateFee($bill)
+                        : Billing::lateFee($dueDate, now()->toDateString(), 'rent'),
                     'payment_id' => $bill?->payment_id,
                     'has_proof' => (bool) ($bill?->proof_image_url),
                 ];
@@ -249,6 +280,7 @@ class PaymentController extends Controller
 
                 Payment::create([
                     'tenant_id' => $t->tenant_id,
+                    'type' => 'rent',
                     'amount' => $t->room->monthly_rate,
                     'due_date' => $dueDate,
                     'status' => 'pending',
@@ -358,6 +390,7 @@ class PaymentController extends Controller
         $dueDate = Carbon::parse($data['due_date']);
 
         // Penalty comes from the house rules automatically: the admin no longer types it.
+        // "amount" is the bill amount only; the late fee is added here.
         $type = $data['type'] ?? 'rent';
         $lateFee = Billing::lateFee($dueDate, $paymentDate, $type);
 
@@ -436,10 +469,19 @@ class PaymentController extends Controller
         return back()->with('status', 'Payment record deleted.');
     }
 
+    /**
+     * Approve a tenant's proof. The late fee saved at upload time is added to the amount here,
+     * so the receipt and the collected total match what the tenant actually paid.
+     */
     public function verify(Request $request, Payment $payment): RedirectResponse
     {
+        if ($payment->status === 'paid') {
+            return back()->with('status', 'This bill is already paid.');
+        }
+
         $payment->update([
             'status' => 'paid',
+            'amount' => (float) $payment->amount + (float) $payment->late_fee,
             'payment_date' => $payment->payment_date ?? now()->toDateString(),
             'rejection_reason' => null,
             'recorded_or_verified_by' => $request->user()->getKey(),
@@ -465,6 +507,8 @@ class PaymentController extends Controller
             'proof_image_url' => null,
             'payment_method' => null,
             'rejection_reason' => $data['rejection_reason'],
+            // Reset so the fee is worked out again from the next upload date.
+            'late_fee' => 0,
         ]);
 
         return back()->with('status', 'Payment proof rejected. The bill is back to Due.');
@@ -480,13 +524,18 @@ class PaymentController extends Controller
             'message' => ['nullable', 'string', 'max:500'],
         ]);
 
+        // The reminder says what is owed today, including any late fee that has built up.
+        $fee = $this->accruedLateFee($payment);
+        $total = (float) $payment->amount + $fee;
+
         // Saved on the bill so it shows up in the tenant's notification bell.
         $payment->update([
             'reminder_message' => $data['message'] ?? 'Reminder: your '.match ($payment->type) {
                 'electricity' => 'electricity bill',
                 'water' => 'water bill',
                 default => 'rent',
-            }.' of ₱'.number_format((float) $payment->amount, 2)
+            }.' of ₱'.number_format($total, 2)
+                .($fee > 0 ? ' (including a ₱'.number_format($fee, 2).' late fee)' : '')
                 .' is due '.$payment->due_date->format('M d, Y').'.',
             'reminder_sent_at' => now(),
         ]);

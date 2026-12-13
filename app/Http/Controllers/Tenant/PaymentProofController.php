@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Tenant;
 
 use App\Http\Controllers\Controller;
 use App\Models\Payment;
+use App\Support\Billing;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Auth;
@@ -14,15 +15,23 @@ use Illuminate\Validation\ValidationException;
 class PaymentProofController extends Controller
 {
     /**
-     * Attach a proof of payment to the resident's existing bill.
-     * Never creates a payment row: a bill must already exist (see Admin\PaymentController@generateBilling).
+     * Attach a proof of payment to one of the resident's existing bills (rent, electricity or water).
+     * Never creates a payment row: a bill must already exist (see Admin\PaymentController@generateBilling
+     * and @generateUtility).
+     *
+     * - With payment_id: that exact bill (must belong to the resident, be unpaid and have no proof yet).
+     * - Without payment_id: the oldest open RENT bill.
+     *
+     * The late fee is worked out on the day the proof is uploaded (not the day the admin verifies it),
+     * so the tenant is not penalized for the admin's delay.
      */
     public function store(Request $request): RedirectResponse
     {
         $data = $request->validate([
-            'proof'     => 'required|image|max:10240',
-            'signature' => 'required|string|starts_with:data:image/png;base64,',
-            'address'   => 'nullable|string|max:255',
+            'proof'      => 'required|image|max:10240',
+            'signature'  => 'required|string|starts_with:data:image/png;base64,',
+            'address'    => 'nullable|string|max:255',
+            'payment_id' => 'nullable|integer',
         ]);
 
         $profile = Auth::user()->tenantProfile;
@@ -34,26 +43,45 @@ class PaymentProofController extends Controller
         }
 
         DB::transaction(function () use ($profile, $request, $data) {
-            // Every unpaid bill, oldest first (Due, Overdue or Awaiting verification).
+            // Every unpaid bill of this resident, oldest first (Due, Overdue or Awaiting verification).
             $unpaid = Payment::where('tenant_id', $profile->tenant_id)
-                ->where('type', 'rent')
                 ->where('status', '!=', 'paid')
                 ->orderBy('due_date')
                 ->orderBy('payment_id')
                 ->lockForUpdate()
                 ->get();
 
-            if ($unpaid->isEmpty()) {
-                throw ValidationException::withMessages(['proof' => 'Walang kailangang bayaran ngayon.']);
-            }
+            if (! empty($data['payment_id'])) {
+                // A specific bill (rent, electricity or water) picked by the resident.
+                $bill = $unpaid->firstWhere('payment_id', (int) $data['payment_id']);
 
-            // Open bill = unpaid and no proof yet. A rejected proof was cleared, so it is open again.
-            $bill = $unpaid->first(fn (Payment $p) => ! $p->proof_image_url);
+                if (! $bill) {
+                    throw ValidationException::withMessages([
+                        'proof' => 'Hindi na available ang bill na ito (bayad na o hindi sa iyo). I-refresh ang page.',
+                    ]);
+                }
 
-            if (! $bill) {
-                throw ValidationException::withMessages([
-                    'proof' => 'May naipadala ka nang proof. Hintayin ang verification ng admin.',
-                ]);
+                if ($bill->proof_image_url) {
+                    throw ValidationException::withMessages([
+                        'proof' => 'May naipadala ka nang proof para sa bill na ito. Hintayin ang verification ng admin.',
+                    ]);
+                }
+            } else {
+                // Default: the oldest open rent bill.
+                $rent = $unpaid->filter(fn (Payment $p) => ($p->type ?? 'rent') === 'rent');
+
+                if ($rent->isEmpty()) {
+                    throw ValidationException::withMessages(['proof' => 'Walang kailangang bayaran ngayon.']);
+                }
+
+                // Open bill = unpaid and no proof yet. A rejected proof was cleared, so it is open again.
+                $bill = $rent->first(fn (Payment $p) => ! $p->proof_image_url);
+
+                if (! $bill) {
+                    throw ValidationException::withMessages([
+                        'proof' => 'May naipadala ka nang proof. Hintayin ang verification ng admin.',
+                    ]);
+                }
             }
 
             $url = Storage::disk('public')->url($request->file('proof')->store('receipts', 'public'));
@@ -64,6 +92,8 @@ class PaymentProofController extends Controller
                 'tenant_signature' => $data['signature'],
                 'status'           => 'pending',
                 'rejection_reason' => null,
+                // Saved now; added to "amount" when the admin verifies the proof.
+                'late_fee'         => Billing::lateFee($bill->due_date, now()->toDateString(), $bill->type ?? 'rent'),
             ]);
         });
 

@@ -5,8 +5,10 @@ namespace App\Http\Controllers\Tenant;
 use App\Http\Controllers\Admin\SettingsController;
 use App\Http\Controllers\Controller;
 use App\Models\Announcement;
+use App\Models\MaintenanceRequest;
 use App\Models\Payment;
 use App\Models\TenantProfile;
+use App\Support\Billing;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
 use Illuminate\Support\Facades\Auth;
@@ -24,7 +26,6 @@ class DashboardController extends Controller
         $payment = null;
         $paymentData = null;
         $payments = [];
-        $utilities = [];
         $canUpload = false;
 
         if ($profile && $profile->room) {
@@ -40,13 +41,15 @@ class DashboardController extends Controller
         if ($profile) {
             /** @var \Illuminate\Database\Eloquent\Collection<int, Payment> $history */
             $history = Payment::where('tenant_id', $profile->tenant_id)
-                ->where('type', 'rent')
                 ->orderByDesc('due_date')
                 ->orderByDesc('payment_id')
                 ->limit(24)
                 ->get();
 
-            // The bill the resident must act on: oldest unpaid one. Falls back to the latest row (e.g. Paid).
+            // The RENT bill the resident must act on: oldest unpaid one. Falls back to the latest rent row (e.g. Paid).
+            // Electricity / water bills are not rent: they are shown in the history and paid at the front desk,
+            // so they must never become the "Rent Status" card or the Upload Proof target
+            // (Tenant\PaymentProofController only accepts rent).
             $openBill = Payment::where('tenant_id', $profile->tenant_id)
                 ->where('type', 'rent')
                 ->where('status', '!=', 'paid')
@@ -54,42 +57,23 @@ class DashboardController extends Controller
                 ->orderBy('payment_id')
                 ->first();
 
-            // Electricity and water bills (shown in their own card; paid at the front desk).
-            $utilities = Payment::where('tenant_id', $profile->tenant_id)
-                ->where('type', '!=', 'rent')
-                ->orderByDesc('due_date')
-                ->orderByDesc('payment_id')
-                ->limit(12)
-                ->get()
-                ->map(fn (Payment $p) => [
-                    'payment_id' => $p->payment_id,
-                    'type' => $p->type,
-                    'description' => $p->description,
-                    'amount' => (float) $p->amount,
-                    'late_fee' => (float) ($p->late_fee ?? 0),
-                    'status' => $p->status,
-                    'due_date' => $p->due_date->toDateString(),
-                    'payment_date' => $p->payment_date?->toDateString(),
-                ])
-                ->all();
-
-            $payment = $openBill ?? $history->first();
+            $payment = $openBill ?? $history->first(fn (Payment $p) => ($p->type ?? 'rent') === 'rent');
             $canUpload = $openBill && ! $openBill->proof_image_url;
 
             if ($payment) {
+                $paymentData = $this->mapPayment($payment);
+
                 $rent = [
-                    'amount' => (float) $payment->amount,
+                    'amount' => (float) $paymentData['total_due'],
                     'status' => match ($payment->status) {
                         'paid' => 'paid',
                         'pending' => $payment->proof_image_url ? 'review' : 'pending',
                         default => 'pending',
                     },
                 ];
-
-                $paymentData = $this->mapPayment($payment);
             }
 
-            $payments = $history->map(fn (Payment $p) => $this->mapPayment($p))->all(); // FIXED
+            $payments = $history->map(fn (Payment $p) => $this->mapPayment($p))->all();
         }
 
         return Inertia::render('tenant/dashboard', [
@@ -97,10 +81,10 @@ class DashboardController extends Controller
             'rent' => $rent,
             'payment' => $paymentData,
             'payments' => $payments,
-            'utilities' => $utilities,
             'canUpload' => (bool) $canUpload,
             'address' => $profile?->address,
             'announcements' => $this->announcements(),
+            'maintenanceUpdates' => $this->maintenanceUpdates($profile?->tenant_id),
             // Fixed authorized signature (set by the admin in Settings), shown on the receipt.
             'authorizedSignature' => SettingsController::signature(),
             'status' => $request->session()->get('status'),
@@ -108,13 +92,68 @@ class DashboardController extends Controller
     }
 
     /**
+     * Tenant's own repair reports that staff already picked up or finished.
+     * Used for the notification bell: open "in_progress" tickets, plus anything
+     * resolved in the last 14 days.
+     */
+    private function maintenanceUpdates(?int $tenantId): array
+    {
+        if (! $tenantId) {
+            return [];
+        }
+
+        return MaintenanceRequest::with('assignee:user_id,full_name')
+            ->where('tenant_id', $tenantId)
+            ->where(function ($q) {
+                $q->where('status', 'in_progress')
+                    ->orWhere(fn ($r) => $r->where('status', 'resolved')->where('resolved_at', '>=', now()->subDays(14)));
+            })
+            ->orderByDesc('request_id')
+            ->limit(10)
+            ->get()
+            ->map(fn (MaintenanceRequest $r) => [
+                'request_id' => $r->request_id,
+                'ticket' => '#'.str_pad((string) $r->request_id, 4, '0', STR_PAD_LEFT),
+                'category' => $r->category,
+                'status' => $r->status,
+                'assigned_to' => $r->assignee?->full_name,
+                'created_at' => $r->created_at?->toIso8601String(),
+                'resolved_at' => $r->resolved_at?->toIso8601String(),
+            ])
+            ->all();
+    }
+
+    /**
      * Shape a Payment row for the tenant dashboard.
+     *
+     * Late fee shown to the tenant (same rule as the admin page, via App\Support\Billing):
+     *  - paid bill ........ 0 (the fee is already inside "amount")
+     *  - proof submitted .. the fee saved when the proof was uploaded
+     *  - otherwise ........ the fee that applies if the bill were paid today
      */
     private function mapPayment(Payment $payment): array
     {
+        $type = $payment->type ?? 'rent';
+        $today = now()->toDateString();
+        $unpaid = $payment->status !== 'paid';
+        $hasProof = ! empty($payment->proof_image_url);
+
+        $fee = ! $unpaid
+            ? 0.0
+            : ($hasProof ? (float) $payment->late_fee : Billing::lateFee($payment->due_date, $today, $type));
+
+        $next = ($unpaid && ! $hasProof)
+            ? Billing::nextLateFeeStep($payment->due_date, $today, $type)
+            : null;
+
         return [
             'payment_id' => $payment->payment_id,
+            'type' => $type,
+            'description' => $payment->description,
             'amount' => $payment->amount,
+            'late_fee_due' => $fee,
+            'total_due' => (float) $payment->amount + $fee,
+            'next_fee' => $next,
             'status' => $payment->status,
             'payment_method' => $payment->payment_method,
             'due_date' => $payment->due_date,
